@@ -1,14 +1,17 @@
 # 学习通超级工具 · 图片题 / 多服务商预设版
 
-版本：v1.5.5-image-ai
+版本：v1.6.0（兼容 v1.5.5+）
 
 ## 本版新增
 
+- 增加本地 AI 引擎（PolyStrata `127.0.0.1:18085/v1`，默认模型 `qwen4-35b-a3b-ud-q4_k_xl`）与 Magpie 本地网关（`127.0.0.1:3425/v1`）预设。
+- 所有服务商预设均附带模型选择列表，支持通过 `/models` 拉取可用模型并缓存，同时保留手动填写输入框双向同步。
+- 本地地址（`127.0.0.1` / `localhost` / 内网地址）支持留空 API Key，并支持 `reasoning_effort`（`none` / `medium`）控制思考开关。
 - 增加“服务商预设”，可一键填入 API 地址、接口类型、模型名、图片处理模式。
 - 支持 OpenAI-compatible `/chat/completions` 与 Anthropic Claude `/messages` 两类协议。
 - Agnes、百炼、火山方舟、腾讯混元、智谱、Kimi、MiniMax、OpenAI、Claude、OpenRouter 等预设。
 - 图片题默认优先用 Base64 发送，避免超星图片 URL 被第三方模型服务器访问时 403。
-- 如果用户手动改 API 地址、模型、接口类型，预设会自动回到“自定义”。
+- 仅手动修改 API 地址或接口类型时，预设会自动回到“自定义”；修改或选择模型名不会重置当前服务商预设。
 - 对常见少填路径做容错：例如 `https://dashscope.aliyuncs.com/compatible-mode` 会自动补成 `/compatible-mode/v1`。
 - “打开思考”从 DeepSeek 专属开关改为通用开关：会按服务商自动套用 DeepSeek/Qwen/Claude/MiniMax/GLM/OpenAI 等已知思考参数；接口不支持时自动去掉参数重试。
 
@@ -29,6 +32,9 @@
 | OpenAI | `https://api.openai.com/v1` | OpenAI 兼容 | `gpt-4.1-mini` | Base64 |
 | Claude 官方 | `https://api.anthropic.com/v1` | Anthropic Claude /messages | `claude-sonnet-4-5` | Base64 |
 | OpenRouter | `https://openrouter.ai/api/v1` | OpenAI 兼容 | `openai/gpt-4.1-mini` | Base64 |
+| 本地 PolyStrata | `http://127.0.0.1:18085/v1` | OpenAI 兼容 | `qwen4-35b-a3b-ud-q4_k_xl` | Base64（可留空 API Key） |
+| Magpie · PolyStrata | `http://127.0.0.1:3425/v1` | OpenAI 兼容 | `polystrata/qwen4-35b-a3b-ud-q4_k_xl` | Base64（默认 Key `magpie`） |
+| Magpie · WorkBuddy | `http://127.0.0.1:3425/v1` | OpenAI 兼容 | `workbuddy/deepseek-v4.1-flash` | Base64（默认 Key `magpie`） |
 
 ## 关于“打开思考”
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.6.0 - 2026-12-14
+
+### Added
+
+- **本地 AI 与 Magpie 网关预设**：新增 `本地 AI · PolyStrata（127.0.0.1:18085）`（默认模型 `qwen4-35b-a3b-ud-q4_k_xl`）、`Magpie 本地网关 · PolyStrata（127.0.0.1:3425）`（默认模型 `polystrata/qwen4-35b-a3b-ud-q4_k_xl`）和 `Magpie 本地网关 · WorkBuddy（127.0.0.1:3425）`。
+- **模型选择下拉框与动态拉取**：为所有内置服务商补充候选模型列表；新增模型下拉框、`拉取列表` 按钮（请求当前接口 `/models` 并缓存 7 天）与可手动填写的模型输入框双向联动。
+- **本地与局域网免密钥兼容**：新增 `isLocalApiEndpoint`，`127.0.0.1`、`localhost`、`[::1]` 及内网地址可留空 API Key；本地 OpenAI 地址少填路径时自动补齐 `/v1`，请求超时调整为 180 秒并开启 `anonymous: true`。
+- **本地推理思考与识图识别**：本地引擎与 Magpie 模型支持标准 `reasoning_effort`（关闭思考为 `none`，开启为 `medium`），`isLikelyVisionModel` 识别 `qwen4` / `qwen3.6` / `qwen3.8` / `inkling` / `minicpm-v` / `ornith` / `gemma4` / `tiel` 等本地多模态模型。
+
+### Changed
+
+- 手动修改或切换模型名（`aiModel`）不再把当前服务商预设重置为 `custom`，仅修改 `aiApiBase` 或 `aiApiProtocol` 时回到自定义预设。
+- 优化题干容器、选项字母与 AI 回填匹配：支持 `.num_option_dx`、`.answerBg`、`.Zy_ulTop > li` 等选择器，纯图片选项标注为 `[图片]`，补充 `resolveIntendedChoiceTargets`、`fillQuestionAsync` 异步渲染兜底与 `resolveChoiceResult` 选项正文匹配。
+- `@connect` 元数据补充 `127.0.0.1` 与 `localhost`，脚本、`APP.version` 与自动刷课模块版本统一更新为 `1.6.0`。
+
 ## 1.5.10-image-ai-tw - 2026-11-05
 
 ### Fixed

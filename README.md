@@ -123,11 +123,11 @@ https://mooc2-ans.chaoxing.com/mycourse/studentstudy
 
 1. 点击右下角"答"按钮打开面板；
 2. 在"设置"区域的 AI 配置中填写：
-   - **服务商预设**：可一键填入 Agnes、DeepSeek、阿里百炼/千问、火山方舟、腾讯混元、智谱 GLM、Kimi、MiniMax、OpenAI、Claude、OpenRouter 等预设的 API 地址、模型与图片模式；手动改地址/模型/接口类型会自动回到"自定义"；
+   - **服务商预设**：可一键填入 PolyStrata（本地 AI）、Magpie 本地网关、Agnes、DeepSeek、阿里百炼/千问、火山方舟、腾讯混元、智谱 GLM、Kimi、MiniMax、OpenAI、Claude、OpenRouter 等预设的 API 地址、模型与图片模式；仅手动改 API 地址或接口类型时会回到"自定义"；
    - **接口类型**：`OpenAI 兼容 /chat/completions` 或 `Anthropic Claude /messages`；
-   - **API Key**：你的 DeepSeek 或其他 OpenAI 兼容服务 / Claude 官方的密钥；
-   - **API 地址**：默认 `https://api.deepseek.com`（官方 DeepSeek API 会自动去除 `/v1` 后缀，并映射旧模型名；常见少填 `/v1` 或 `compatible-mode/v1` 会自动补齐）；
-   - **模型**：默认 `deepseek-v4-flash`；
+   - **API Key**：你的 DeepSeek 或其他 OpenAI 兼容服务 / Claude 官方的密钥（`127.0.0.1` / `localhost` / 内网地址可留空）；
+   - **API 地址**：默认 `https://api.deepseek.com`（官方 DeepSeek API 会自动去除 `/v1` 后缀，并映射旧模型名；常见少填 `/v1` 或 `compatible-mode/v1`、以及本地地址少填 `/v1` 时会自动补齐）；
+   - **模型选择与名称**：每个预设自带常用模型下拉列表，可点"拉取列表"从 `/models` 获取服务端模型并缓存，也保留手动填写输入框双向同步（PolyStrata 本地预设默认 `qwen4-35b-a3b-ud-q4_k_xl`）；
    - **填充间隔**：每题之间的延迟，默认 500ms；
    - **打开思考**：通用开关，会按服务商自动使用 DeepSeek/Qwen/Claude/MiniMax/GLM/OpenAI 等思考参数；接口不支持时会去掉参数重试；
    - **图片题处理**：`自动` / `仅文字` / `OCR 识别图片文字` / `多模态识图` / `OCR+多模态`；
@@ -151,7 +151,7 @@ AI 功能需要以下额外权限：
 - `GM_xmlhttpRequest`：向 AI API 发送请求；
 - `GM_getValue` / `GM_setValue` / `GM_deleteValue`：安全存储 API Key；
 - `unsafeWindow`：访问页面上下文；
-- `@connect api.deepseek.com` / `@connect *`：允许连接 AI API 服务。
+- `@connect api.deepseek.com` / `@connect 127.0.0.1` / `@connect localhost` / `@connect *`：允许连接云端与本地 AI API 服务。
 
 ## 自动刷课使用方法
 

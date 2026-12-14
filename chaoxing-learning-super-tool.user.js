@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         学习通超级工具
 // @namespace    https://github.com/zenghaolinz/chaoxing-learning-super-tool
-// @version      1.5.10-image-ai-tw
+// @version      1.6.0
 // @description  学习通超级工具：题目采集/导出/AI答题/回填 + 视频自动播放、保活、自动下一节、章节测验 AI 作答，统一浮窗开关
 // @author       zenghaolinz
 // @license      MIT
@@ -17,6 +17,8 @@
 // @grant        GM_deleteValue
 // @grant        unsafeWindow
 // @connect      api.deepseek.com
+// @connect      127.0.0.1
+// @connect      localhost
 // @connect      *
 // ==/UserScript==
 
@@ -42,12 +44,13 @@
     const APP = Object.freeze({
         id: 'cx-answer-exporter',
         name: '学习通超级工具',
-        version: '1.5.10-image-ai-tw',
+        version: '1.6.0',
         storageVersion: 1,
         sessionPrefix: 'CXAE_SESSION_',
         settingsKey: 'CXAE_SETTINGS',
         aiTaskPrefix: 'CXAE_AI_TASK_',
         visionCacheKey: 'CXAE_VISION_CAPABILITY_CACHE',
+        modelCacheKey: 'CXAE_FETCHED_MODELS_CACHE',
         maxRevealAttempts: 3,
         maxJumpAttempts: 2,
         navigationDelay: 120,
@@ -87,9 +90,77 @@
             protocol: 'openai',
             apiBase: '',
             model: '',
+            models: [],
             imageQuestionMode: 'auto',
             imageSendMode: 'auto',
-            note: '手动填写 OpenAI-compatible 的 API 地址和模型名。',
+            note: '手动填写 OpenAI-compatible 的 API 地址和模型名（本地地址如 127.0.0.1 / localhost 可留空 API Key），也可点“拉取列表”获取可用模型。',
+        },
+        {
+            id: 'polystrata-local',
+            name: '本地 AI · PolyStrata（127.0.0.1:18085）',
+            protocol: 'openai',
+            apiBase: 'http://127.0.0.1:18085/v1',
+            model: 'qwen4-35b-a3b-ud-q4_k_xl',
+            models: [
+                { id: 'qwen4-35b-a3b-ud-q4_k_xl', label: 'qwen4-35b-a3b-ud-q4_k_xl（默认 · UD-Q4_K_XL 识图）' },
+                { id: 'qwen4-35b-a3b-ud-q4_k_m', label: 'qwen4-35b-a3b-ud-q4_k_m（UD-Q4_K_M 识图）' },
+                { id: 'qwen4-35b-a3b-ora-3.5bpw', label: 'qwen4-35b-a3b-ora-3.5bpw（ORA 3.5bpw 识图）' },
+                { id: 'qwen4-35b-a3b-gsq-rco-iq3_s', label: 'qwen4-35b-a3b-gsq-rco-iq3_s（IQ3_S 识图）' },
+                { id: 'qwen4-35b-a3b-gsq-rco-iq3_xxs', label: 'qwen4-35b-a3b-gsq-rco-iq3_xxs（IQ3_XXS 识图）' },
+                { id: 'qwen4-35b-a3b-gsq-rco-iq3_xxs-abliterated', label: 'qwen4-35b-a3b-gsq-rco-iq3_xxs-abliterated（识图）' },
+                { id: 'inkling-2-mini-gsq-rco-iq3_s', label: 'inkling-2-mini-gsq-rco-iq3_s（轻量识图）' },
+            ],
+            allowEmptyKey: true,
+            defaultApiKey: '',
+            imageQuestionMode: 'auto',
+            imageSendMode: 'base64',
+            note: '本地 PolyStrata 推理引擎（默认 127.0.0.1:18085，默认模型 qwen4-35b-a3b-ud-q4_k_xl，无需 API Key；支持视觉识别、reasoning_effort 思考控制与 /v1/models 拉取）。',
+        },
+        {
+            id: 'magpie-polystrata',
+            name: 'Magpie 本地网关 · PolyStrata（127.0.0.1:3425）',
+            protocol: 'openai',
+            apiBase: 'http://127.0.0.1:3425/v1',
+            model: 'polystrata/qwen4-35b-a3b-ud-q4_k_xl',
+            models: [
+                { id: 'polystrata/qwen4-35b-a3b-ud-q4_k_xl', label: 'polystrata/qwen4-35b-a3b-ud-q4_k_xl（默认 · UD-Q4_K_XL）' },
+                { id: 'polystrata/qwen4-35b-a3b-ud-q4_k_m', label: 'polystrata/qwen4-35b-a3b-ud-q4_k_m（UD-Q4_K_M）' },
+                { id: 'polystrata/qwen4-35b-a3b-ora-3.5bpw', label: 'polystrata/qwen4-35b-a3b-ora-3.5bpw（ORA 3.5bpw）' },
+                { id: 'polystrata/qwen4-35b-a3b-gsq-rco-iq3_s', label: 'polystrata/qwen4-35b-a3b-gsq-rco-iq3_s（IQ3_S）' },
+                { id: 'polystrata/qwen4-35b-a3b-gsq-rco-iq3_xxs', label: 'polystrata/qwen4-35b-a3b-gsq-rco-iq3_xxs（IQ3_XXS）' },
+                { id: 'polystrata/qwen4-35b-a3b-gsq-rco-iq3_xxs-abliterated', label: 'polystrata/qwen4-35b-a3b-gsq-rco-iq3_xxs-abliterated' },
+                { id: 'polystrata/inkling-2-mini-gsq-rco-iq3_s', label: 'polystrata/inkling-2-mini-gsq-rco-iq3_s（轻量）' },
+                { id: 'polystrata/qwen3.8-flash-next-gyro-gyro-s', label: 'polystrata/qwen3.8-flash-next-gyro-gyro-s' },
+            ],
+            allowEmptyKey: true,
+            defaultApiKey: 'magpie',
+            imageQuestionMode: 'auto',
+            imageSendMode: 'base64',
+            note: '通过 Magpie 网关（127.0.0.1:3425）调用本地 PolyStrata 模型（默认 polystrata/qwen4-35b-a3b-ud-q4_k_xl）；API Key 默认填 magpie。',
+        },
+        {
+            id: 'magpie-workbuddy',
+            name: 'Magpie 本地网关 · WorkBuddy（127.0.0.1:3425）',
+            protocol: 'openai',
+            apiBase: 'http://127.0.0.1:3425/v1',
+            model: 'workbuddy/deepseek-v4.1-flash',
+            models: [
+                { id: 'workbuddy/deepseek-v4.1-flash', label: 'workbuddy/deepseek-v4.1-flash（默认）' },
+                { id: 'workbuddy/deepseek-v4-pro', label: 'workbuddy/deepseek-v4-pro' },
+                { id: 'workbuddy/glm-5v-turbo', label: 'workbuddy/glm-5v-turbo（识图）' },
+                { id: 'workbuddy/glm-5.3-flash', label: 'workbuddy/glm-5.3-flash' },
+                { id: 'workbuddy/glm-5.3', label: 'workbuddy/glm-5.3' },
+                { id: 'workbuddy/glm-5.2', label: 'workbuddy/glm-5.2' },
+                { id: 'workbuddy/hy4-preview-f', label: 'workbuddy/hy4-preview-f' },
+                { id: 'workbuddy/hy3', label: 'workbuddy/hy3' },
+                { id: 'workbuddy/minimax-m3', label: 'workbuddy/minimax-m3' },
+                { id: 'workbuddy/kimi-k3-1', label: 'workbuddy/kimi-k3-1' },
+            ],
+            allowEmptyKey: true,
+            defaultApiKey: 'magpie',
+            imageQuestionMode: 'auto',
+            imageSendMode: 'base64',
+            note: '通过 Magpie 网关（127.0.0.1:3425）调用 WorkBuddy 等已路由模型（如 workbuddy/deepseek-v4.1-flash、workbuddy/glm-5v-turbo 识图等）。',
         },
         {
             id: 'agnes',
@@ -97,6 +168,7 @@
             protocol: 'openai',
             apiBase: 'https://apihub.agnes-ai.com/v1',
             model: 'agnes-2.0-flash',
+            models: ['agnes-2.0-flash'],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
             note: 'Agnes 是 OpenAI 兼容接口；超星图片 URL 常被服务端 403，预设优先用 Base64。',
@@ -107,6 +179,12 @@
             protocol: 'openai',
             apiBase: 'https://api.deepseek.com',
             model: 'deepseek-v4-flash',
+            models: [
+                { id: 'deepseek-v4-flash', label: 'deepseek-v4-flash（推荐）' },
+                { id: 'deepseek-v4-pro', label: 'deepseek-v4-pro（强推理）' },
+                { id: 'deepseek-chat', label: 'deepseek-chat' },
+                { id: 'deepseek-reasoner', label: 'deepseek-reasoner' },
+            ],
             imageQuestionMode: 'ocr',
             imageSendMode: 'auto',
             note: '官方 DeepSeek 当前按文字模型处理；图片题建议 OCR 或换视觉模型。',
@@ -117,6 +195,13 @@
             protocol: 'openai',
             apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
             model: 'qwen3-vl-plus',
+            models: [
+                { id: 'qwen3-vl-plus', label: 'qwen3-vl-plus（推荐识图）' },
+                { id: 'qwen3-vl-flash', label: 'qwen3-vl-flash（快速识图）' },
+                { id: 'qwen-vl-max', label: 'qwen-vl-max' },
+                { id: 'qwen-vl-plus', label: 'qwen-vl-plus' },
+                { id: 'qvq-max', label: 'qvq-max（视觉推理）' },
+            ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
             note: '也可改成业务空间专属域名：https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1。',
@@ -127,6 +212,13 @@
             protocol: 'openai',
             apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
             model: 'qwen-plus',
+            models: [
+                { id: 'qwen-plus', label: 'qwen-plus（推荐）' },
+                { id: 'qwen-turbo', label: 'qwen-turbo' },
+                { id: 'qwen-max', label: 'qwen-max' },
+                { id: 'qwen3-max', label: 'qwen3-max' },
+                { id: 'qwq-plus', label: 'qwq-plus（推理）' },
+            ],
             imageQuestionMode: 'ocr',
             imageSendMode: 'auto',
             note: '文本模型不直接看图；图片题会走 OCR/降级。',
@@ -137,6 +229,13 @@
             protocol: 'openai',
             apiBase: 'https://ark.cn-beijing.volces.com/api/v3',
             model: 'ep-替换为你的接入点ID',
+            models: [
+                { id: 'ep-替换为你的接入点ID', label: 'ep-替换为你的接入点ID（按接入点填写）' },
+                { id: 'doubao-seed-1-6-vision', label: 'doubao-seed-1-6-vision（识图）' },
+                { id: 'doubao-seed-1-6', label: 'doubao-seed-1-6' },
+                { id: 'doubao-1-5-vision-pro-32k', label: 'doubao-1-5-vision-pro-32k（识图）' },
+                { id: 'doubao-1-5-thinking-pro', label: 'doubao-1-5-thinking-pro（思考）' },
+            ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
             note: '火山方舟常用“推理接入点 ID（ep-...）”作为 model；也可填控制台给出的模型/接入点名称。',
@@ -147,6 +246,12 @@
             protocol: 'openai',
             apiBase: 'https://api.hunyuan.cloud.tencent.com/v1',
             model: 'hunyuan-vision',
+            models: [
+                { id: 'hunyuan-vision', label: 'hunyuan-vision（识图）' },
+                { id: 'hunyuan-turbos-vision', label: 'hunyuan-turbos-vision（识图）' },
+                { id: 'hunyuan-turbo', label: 'hunyuan-turbo' },
+                { id: 'hunyuan-lite', label: 'hunyuan-lite' },
+            ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
             note: '混元 OpenAI 兼容接口支持 /v1/chat/completions；hunyuan-vision 用于图生文/识图。',
@@ -157,6 +262,14 @@
             protocol: 'openai',
             apiBase: 'https://open.bigmodel.cn/api/paas/v4',
             model: 'glm-5v-turbo',
+            models: [
+                { id: 'glm-5v-turbo', label: 'glm-5v-turbo（推荐识图）' },
+                { id: 'glm-4.5v', label: 'glm-4.5v（识图）' },
+                { id: 'glm-4v-plus', label: 'glm-4v-plus（识图）' },
+                { id: 'glm-4v-flash', label: 'glm-4v-flash（快速识图）' },
+                { id: 'glm-4.5', label: 'glm-4.5（文本/思考）' },
+                { id: 'glm-4.5-air', label: 'glm-4.5-air' },
+            ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
             note: '若账号未开通 glm-5v-turbo，可换成控制台可用的 glm-4v/GLM-4.5V 等视觉模型。',
@@ -167,6 +280,14 @@
             protocol: 'openai',
             apiBase: 'https://api.moonshot.cn/v1',
             model: 'moonshot-v1-8k',
+            models: [
+                { id: 'moonshot-v1-8k', label: 'moonshot-v1-8k' },
+                { id: 'moonshot-v1-32k', label: 'moonshot-v1-32k' },
+                { id: 'moonshot-v1-128k', label: 'moonshot-v1-128k' },
+                { id: 'kimi-k2-0905-preview', label: 'kimi-k2-0905-preview' },
+                { id: 'kimi-k2-thinking', label: 'kimi-k2-thinking（思考）' },
+                { id: 'moonshot-v1-8k-vision-preview', label: 'moonshot-v1-8k-vision-preview（识图）' },
+            ],
             imageQuestionMode: 'ocr',
             imageSendMode: 'auto',
             note: 'moonshot-v1 系列偏文本；若使用 Kimi 多模态模型，请把模型名改成控制台已开通的视觉模型。',
@@ -177,6 +298,14 @@
             protocol: 'openai',
             apiBase: 'https://api.moonshot.ai/v1',
             model: 'moonshot-v1-8k',
+            models: [
+                { id: 'moonshot-v1-8k', label: 'moonshot-v1-8k' },
+                { id: 'moonshot-v1-32k', label: 'moonshot-v1-32k' },
+                { id: 'moonshot-v1-128k', label: 'moonshot-v1-128k' },
+                { id: 'kimi-k2-0905-preview', label: 'kimi-k2-0905-preview' },
+                { id: 'kimi-k2-thinking', label: 'kimi-k2-thinking（思考）' },
+                { id: 'moonshot-v1-8k-vision-preview', label: 'moonshot-v1-8k-vision-preview（识图）' },
+            ],
             imageQuestionMode: 'ocr',
             imageSendMode: 'auto',
             note: '海外 Kimi Open Platform；图片题默认 OCR，视觉模型需按控制台模型名修改。',
@@ -187,6 +316,12 @@
             protocol: 'openai',
             apiBase: 'https://api.minimax.io/v1',
             model: 'MiniMax-M3',
+            models: [
+                { id: 'MiniMax-M3', label: 'MiniMax-M3（推荐）' },
+                { id: 'MiniMax-M2.5', label: 'MiniMax-M2.5' },
+                { id: 'MiniMax-M2.1', label: 'MiniMax-M2.1' },
+                { id: 'MiniMax-Text-01', label: 'MiniMax-Text-01' },
+            ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
             note: 'MiniMax OpenAI 格式接口；如使用旧版 minimaxi 域名，可手动改为控制台提示的地址。',
@@ -197,6 +332,15 @@
             protocol: 'openai',
             apiBase: 'https://api.openai.com/v1',
             model: 'gpt-4.1-mini',
+            models: [
+                { id: 'gpt-4.1-mini', label: 'gpt-4.1-mini（推荐识图）' },
+                { id: 'gpt-4.1', label: 'gpt-4.1（识图）' },
+                { id: 'gpt-4.1-nano', label: 'gpt-4.1-nano（快速）' },
+                { id: 'gpt-4o', label: 'gpt-4o（识图）' },
+                { id: 'gpt-4o-mini', label: 'gpt-4o-mini（识图）' },
+                { id: 'o4-mini', label: 'o4-mini（推理）' },
+                { id: 'o3', label: 'o3（强推理）' },
+            ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
             note: 'OpenAI 视觉输入支持图片 URL 与 Base64 data URL；Base64 对登录态图片更稳。',
@@ -207,6 +351,12 @@
             protocol: 'anthropic',
             apiBase: 'https://api.anthropic.com/v1',
             model: 'claude-sonnet-4-5',
+            models: [
+                { id: 'claude-sonnet-4-5', label: 'claude-sonnet-4-5（推荐识图）' },
+                { id: 'claude-sonnet-4-6', label: 'claude-sonnet-4-6（识图）' },
+                { id: 'claude-opus-4-6', label: 'claude-opus-4-6（强力）' },
+                { id: 'claude-haiku-4-5', label: 'claude-haiku-4-5（快速）' },
+            ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
             note: 'Claude 官方不是 /chat/completions；本脚本会用 Anthropic Messages 协议调用。模型名可按控制台改为 claude-sonnet-4-6 等。',
@@ -217,14 +367,88 @@
             protocol: 'openai',
             apiBase: 'https://openrouter.ai/api/v1',
             model: 'openai/gpt-4.1-mini',
+            models: [
+                { id: 'openai/gpt-4.1-mini', label: 'openai/gpt-4.1-mini（识图）' },
+                { id: 'openai/gpt-4o', label: 'openai/gpt-4o（识图）' },
+                { id: 'anthropic/claude-sonnet-4.5', label: 'anthropic/claude-sonnet-4.5（识图）' },
+                { id: 'google/gemini-2.5-flash', label: 'google/gemini-2.5-flash（识图）' },
+                { id: 'google/gemini-2.5-pro', label: 'google/gemini-2.5-pro（识图）' },
+                { id: 'deepseek/deepseek-chat-v3-0324', label: 'deepseek/deepseek-chat-v3-0324' },
+                { id: 'qwen/qwen3-vl-8b-instruct', label: 'qwen/qwen3-vl-8b-instruct（识图）' },
+            ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
-            note: '聚合平台可接 GPT/Claude/Gemini/Kimi 等；模型名按 OpenRouter 控制台填写。',
+            note: '聚合平台可接 GPT/Claude/Gemini/Kimi 等；模型名按 OpenRouter 控制台填写，也可点“拉取列表”。',
         },
     ]);
 
     function getAiProviderPreset(id) {
         return AI_PROVIDER_PRESETS.find(item => item.id === id) || AI_PROVIDER_PRESETS[0];
+    }
+
+    function normalizeModelOption(item) {
+        if (!item) return null;
+        if (typeof item === 'string') {
+            const id = normalizeText(item);
+            return id ? { id, label: id } : null;
+        }
+        const id = normalizeText(item.id || item.model || item.name || '');
+        if (!id) return null;
+        const label = normalizeText(item.label || item.display_name || item.name || id) || id;
+        return { id, label };
+    }
+
+    function normalizeModelCacheKey(apiBase = '') {
+        const raw = normalizeText(apiBase).replace(/\/+$/, '');
+        if (!raw) return '';
+        try {
+            const parsed = new URL(/^https?:\/\//i.test(raw) ? raw : `http://${raw}`);
+            let path = parsed.pathname.replace(/\/+$/, '').replace(/\/(?:chat\/completions|messages|models)$/i, '');
+            if (!path && isLocalApiEndpoint(parsed.origin)) path = '/v1';
+            return `${parsed.origin.toLowerCase()}${path}`;
+        } catch {
+            return raw.toLowerCase();
+        }
+    }
+
+    function loadFetchedModelsMap() {
+        try {
+            if (typeof localStorage === 'undefined') return {};
+            const parsed = JSON.parse(localStorage.getItem(APP.modelCacheKey) || '{}');
+            return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch {
+            return {};
+        }
+    }
+
+    function getCachedFetchedModels(apiBase = '') {
+        const cacheKey = normalizeModelCacheKey(apiBase);
+        if (!cacheKey) return [];
+        const entry = loadFetchedModelsMap()[cacheKey];
+        if (!entry || !Array.isArray(entry.models)) return [];
+        if (Date.now() - Number(entry.at || 0) > 7 * 24 * 60 * 60 * 1000) return [];
+        return entry.models.map(normalizeModelOption).filter(Boolean);
+    }
+
+    function saveCachedFetchedModels(apiBase = '', models = []) {
+        const cacheKey = normalizeModelCacheKey(apiBase);
+        if (!cacheKey || typeof localStorage === 'undefined') return;
+        const normalized = [];
+        const seen = new Set();
+        for (const item of Array.isArray(models) ? models : []) {
+            const option = normalizeModelOption(item);
+            if (!option || seen.has(option.id)) continue;
+            seen.add(option.id);
+            normalized.push(option);
+            if (normalized.length >= 200) break;
+        }
+        try {
+            const map = loadFetchedModelsMap();
+            map[cacheKey] = { at: Date.now(), models: normalized };
+            localStorage.setItem(APP.modelCacheKey, JSON.stringify(map));
+        } catch (error) {
+            console.debug('[CXAE] 缓存模型列表失败。', error);
+        }
     }
 
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -241,6 +465,26 @@
             .replace(/[ \t]+/g, ' ')
             .replace(/\r/g, '')
             .trim();
+    }
+
+    function isLocalApiEndpoint(value = '') {
+        const text = normalizeText(value);
+        if (!text) return false;
+        try {
+            const rawHost = /^https?:\/\//i.test(text) ? new URL(text).hostname : text;
+            const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '');
+            return host === 'localhost'
+                || host === '127.0.0.1'
+                || host === '::1'
+                || host === '0.0.0.0'
+                || /^127\.\d+\.\d+\.\d+$/.test(host)
+                || /^192\.168\.\d+\.\d+$/.test(host)
+                || /^10\.\d+\.\d+\.\d+$/.test(host)
+                || /^172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(host)
+                || host.endsWith('.local');
+        } catch {
+            return false;
+        }
     }
 
     function safeFileName(value) {
@@ -276,8 +520,18 @@
         const className = String(element.className || '');
         return Boolean(
             element.disabled ||
-            element.getAttribute('aria-disabled') === 'true' ||
+            element.getAttribute?.('aria-disabled') === 'true' ||
             /disabled|disable|forbid|ban|gray|grey/i.test(className)
+        );
+    }
+
+    function isChoiceDisabled(element) {
+        if (!element) return true;
+        const className = String(element.className || '');
+        return Boolean(
+            element.disabled ||
+            element.getAttribute?.('aria-disabled') === 'true' ||
+            /(?:^|[\s_-])(?:disabled|is-disabled|forbid|forbidden)(?:$|[\s_-])/i.test(className)
         );
     }
 
@@ -794,12 +1048,16 @@
                 '[role="radio"]',
                 '[role="checkbox"]',
             ].join(',');
-            const containerSelector = [
+            const explicitContainerSelector = [
                 '.questionLi', '.mark_item',
+                '.TiMu', '.newTiMu', '.singleQuesId',
                 '.question-item', '.questionItem',
                 '.subject-item', '.subjectItem',
                 '.topic-item', '.topicItem',
                 '.practice-question', '.practiceQuestion',
+            ].join(',');
+            const containerSelector = [
+                explicitContainerSelector,
                 '[data-question-id]', '[data-questionid]',
                 '[data-question-index]', '[data-topic-id]',
             ].join(',');
@@ -821,8 +1079,10 @@
                             const controlCount = current.querySelectorAll(answerSelector).length;
                             const text = normalizeText(current.innerText || current.textContent || '');
                             if (controlCount >= 1 && text.length >= 6 && text.length <= 12000) fallback = current;
+                            const isOptionListOnly = current.matches?.('ul, ol, .stem_answer, .Zy_ulTop, .answerList, .answer-list, .option-list, .options');
                             if (
                                 fallback &&
+                                !isOptionListOnly &&
                                 (this.findTitleNode(current) || this.extractQuestionNumber(text) || controlCount >= 2)
                             ) {
                                 container = current;
@@ -835,10 +1095,13 @@
                 }
             }
 
-            // 优先保留更小、更接近控件的题目容器，避免把整张试卷当成一道题。
+            // 优先保留明确的题目容器，避免内部嵌套的 [data-question-id] 抢占整道题容器。
             const uniqueCandidates = Array.from(new Set(candidates))
                 .filter(node => node?.isConnected && !node.closest?.(`#${APP.id}-host`))
                 .sort((left, right) => {
+                    const leftExplicit = left.matches?.(explicitContainerSelector) ? 0 : 1;
+                    const rightExplicit = right.matches?.(explicitContainerSelector) ? 0 : 1;
+                    if (leftExplicit !== rightExplicit) return leftExplicit - rightExplicit;
                     const leftControls = left.querySelectorAll(answerSelector).length;
                     const rightControls = right.querySelectorAll(answerSelector).length;
                     if (leftControls !== rightControls) return leftControls - rightControls;
@@ -893,6 +1156,7 @@
                 '.question-title, .questionTitle, ' +
                 '.subject-title, .subjectTitle, ' +
                 '.topic-title, .topicTitle, ' +
+                '.Zy_TItle .clearfix, .Zy_TItle, ' +
                 '.stem, [class*="question-stem"], [class*="subject-title"], [class*="topic-title"]'
             ) || null;
         }
@@ -1058,12 +1322,18 @@
                 '單選題': '单选题',
                 '单选題': '单选题',
                 '單选题': '单选题',
+                '单项选择题': '单选题',
+                '單項選擇題': '单选题',
                 '多選題': '多选题',
                 '多选題': '多选题',
                 '多選题': '多选题',
+                '多项选择题': '多选题',
+                '多項選擇題': '多选题',
                 '判斷題': '判断题',
                 '判断題': '判断题',
                 '判斷题': '判断题',
+                '是非题': '判断题',
+                '是非題': '判断题',
                 '填空題': '填空题',
                 '簡答題': '简答题',
                 '简答題': '简答题',
@@ -1076,7 +1346,9 @@
         inferQuestionType(title) {
             const text = String(title || '');
             const match =
+                text.match(/[（(]\s*([^）),，;；\s]+?(?:题|題))(?:\s*[,，;；）)]|\s+\d)/) ||
                 text.match(/[（(]\s*([^）)]+[题題])\s*[）)]/) ||
+                text.match(/[\[【]\s*([^\]】,，;；\s]+?(?:题|題))(?:\s*[,，;；\]】]|\s+\d)/) ||
                 text.match(/[\[【]\s*([^\]】]+(?:题|題))\s*[\]】]/);
             return match ? this.normalizeQuestionType(match[1]) : '未分类';
         }
@@ -1164,16 +1436,17 @@
             // 考试页显示答案后，正确选项的字母会被对勾替换，但 data 属性仍保留。
             // 逐个读取选项容器，避免分行兜底把缺少可见字母的正文并入前一选项。
             const choiceElements = Array.from(question.querySelectorAll(
-                '.stem_answer .answerBg, .stem_answer [role="radio"], .stem_answer [role="checkbox"]'
+                '.stem_answer .answerBg, .stem_answer [role="radio"], .stem_answer [role="checkbox"], .stem_answer [role="option"]'
             ));
             const structuredOptions = choiceElements.map(element => {
-                const labelNode = element.querySelector('.num_option[data]');
+                const labelNode = element.querySelector('.num_option[data], .num_option_dx[data], .num_option, .num_option_dx');
                 const contentNode = element.querySelector('.answer_p');
                 const letter = this.normalizeOptionLetter(
                     labelNode?.getAttribute('data') || labelNode?.textContent || ''
-                );
+                ).match(/^([A-H])/)?.[1] || '';
                 if (!/^[A-H]$/.test(letter) || !contentNode) return null;
                 const content = normalizeText(contentNode.innerText || contentNode.textContent);
+                if (!content && contentNode.querySelector('img')) return `${letter}. [图片]`;
                 return `${letter}. ${content}`.trim();
             });
             if (structuredOptions.length && structuredOptions.every(Boolean)) return structuredOptions;
@@ -1255,16 +1528,27 @@
 
         inferQuestionTypeFromNode(question, title = '') {
             let type = this.inferQuestionType(title || this.findTitleNode(question)?.textContent || '');
+            if (type === '未分类' && question) {
+                const headerText = this.getLines(question).slice(0, 4).join(' ');
+                type = this.inferQuestionType(headerText);
+            }
             const blankInputs = question?.querySelectorAll?.('input.ofl-ipt, input[type="text"].ofl-ipt, input[type="text"][class*="blank"], input[type="text"][class*="fill"]') || [];
             if (blankInputs.length) return '填空题';
 
             // mobilelearn 的判断题通常没有 radio，只有两个 li 文本“对/错”或“對/錯”。
             const options = this.getOptionElements?.(question) || [];
-            const optionTexts = options.map(option => normalizeText(option.innerText || option.textContent || '')
-                .replace(/^[A-HＡ-Ｈ]\s*[.、．:：)）]?\s*/, '')
-            ).filter(Boolean);
+            const optionTexts = options.map(option => this.getOptionContentText(option)).filter(Boolean);
             const judgementWords = optionTexts.filter(text => /^(对|對|正确|正確|√|是|T|True|Yes|错|錯|错误|錯誤|×|否|F|False|No)$/i.test(text));
             if (judgementWords.length >= 2) return '判断题';
+
+            if (type === '未分类' && question) {
+                if (question.querySelector?.('input[type="checkbox"], [role="checkbox"], .num_option_dx, .check_answer_dx')) {
+                    return '多选题';
+                }
+                if (options.length >= 2 && question.querySelector?.('input[type="radio"], [role="radio"], .num_option, .stem_answer .answerBg')) {
+                    return '单选题';
+                }
+            }
             return type;
         }
 
@@ -1861,20 +2145,31 @@
         getOptionElements(questionNode) {
             if (!questionNode) return [];
             const selectors = [
+                '.stem_answer .answerBg',
+                '.stem_answer [role="radio"]',
+                '.stem_answer [role="checkbox"]',
+                '.stem_answer [role="option"]',
+                '.Zy_ulTop li',
                 '.mark_letter li', '.answerList li', '.answer-list li',
                 '.question-options li', '.option-list li', '.options li',
                 '.option-item', '.answer-option', '.optionItem', '.answerItem',
                 '[class*="option-item"]', '[class*="answer-item"]',
-                '[role="radio"]', '[role="checkbox"]',
+                '[role="radio"]', '[role="checkbox"]', '[role="option"]',
             ];
             const result = [];
             const seen = new Set();
             const add = element => {
                 if (!element || seen.has(element) || element.closest?.(`#${APP.id}-host`)) return;
+                if (result.some(existing => existing.contains(element) || element.contains(existing))) return;
                 const text = normalizeText(element.innerText || element.textContent || '');
-                const hasOptionLetter = Boolean(element.querySelector?.('.option-letter, [class*="option-letter"], [class*="optionLetter"]'));
-                const isRoleChoice = element.matches?.('[role="radio"], [role="checkbox"]');
-                const looksLikeOption = hasOptionLetter || isRoleChoice || /^[A-HＡ-Ｈ]\s*[.、．:：)）]?\s*\S+/.test(text);
+                const hasOptionLetter = Boolean(element.querySelector?.(
+                    '.num_option, .num_option_dx, .option-letter, [class*="option-letter"], [class*="optionLetter"]'
+                ));
+                const isRoleChoice = element.matches?.('[role="radio"], [role="checkbox"], [role="option"]');
+                const isChaoxingChoice = element.matches?.('.answerBg, .Zy_ulTop > li');
+                const hasChoiceInput = Boolean(element.querySelector?.('input[type="radio"], input[type="checkbox"]'));
+                const looksLikeOption = hasOptionLetter || isRoleChoice || isChaoxingChoice || hasChoiceInput ||
+                    /^[A-HＡ-Ｈ]\s*[.、．:：)）]?\s*\S+/.test(text);
                 if (!looksLikeOption) return;
                 seen.add(element);
                 result.push(element);
@@ -1887,8 +2182,8 @@
             // mobilelearn 新版常见结构：<li><span class="option-letter">A</span><p class="option-result">...</p></li>
             // 这些 li 没有 option/answer 类，也没有 radio input；只能靠 option-letter 识别。
             questionNode.querySelectorAll('li').forEach(add);
-            questionNode.querySelectorAll('.option-letter, [class*="option-letter"], [class*="optionLetter"]').forEach(letter => {
-                add(letter.closest?.('li') || letter.parentElement);
+            questionNode.querySelectorAll('.option-letter, [class*="option-letter"], [class*="optionLetter"], .num_option, .num_option_dx').forEach(letter => {
+                add(letter.closest?.('.answerBg, li, [role="radio"], [role="checkbox"], [role="option"]') || letter.parentElement);
             });
 
             return result;
@@ -1900,45 +2195,113 @@
                 .toUpperCase();
         }
 
+        getOptionLabelLetter(option, fallbackIndex = -1) {
+            if (!option) return '';
+            const labelNode = option.querySelector?.(
+                '.num_option[data], .num_option_dx[data], .num_option, .num_option_dx, .option-letter, [class*="option-letter"], [class*="optionLetter"], [data-option], [data-label]'
+            );
+            const candidates = [
+                labelNode?.getAttribute?.('data'),
+                labelNode?.getAttribute?.('data-option'),
+                labelNode?.getAttribute?.('data-label'),
+                option.getAttribute?.('data-option'),
+                option.getAttribute?.('data-label'),
+                option.getAttribute?.('data'),
+                labelNode?.textContent,
+                option.querySelector?.('input[type="radio"], input[type="checkbox"]')?.value,
+            ];
+            for (const raw of candidates) {
+                const normalized = this.normalizeOptionLetter(raw || '');
+                const match = normalized.match(/^([A-H])(?:\s*[.、．:：)）]|\s*$)/);
+                if (match?.[1]) return match[1];
+            }
+
+            const text = this.normalizeOptionLetter(option.innerText || option.textContent || '');
+            const textMatch = text.match(/^([A-H])(?:\s*[.、．:：)）]|\s+)/) || text.match(/^([A-H])$/);
+            if (textMatch?.[1]) return textMatch[1];
+
+            return fallbackIndex >= 0 && fallbackIndex < 8 ? String.fromCharCode(65 + fallbackIndex) : '';
+        }
+
+        getOptionContentText(option) {
+            if (!option) return '';
+            const contentNode = option.querySelector?.('.answer_p, .option-result, [class*="option-result"], [class*="optionResult"], .option-content, [class*="option-content"]');
+            if (contentNode) {
+                return normalizeText(contentNode.innerText || contentNode.textContent || '');
+            }
+            const clone = option.cloneNode?.(true);
+            if (clone?.querySelectorAll) {
+                clone.querySelectorAll('.num_option, .num_option_dx, .option-letter, [class*="option-letter"], [class*="optionLetter"], input').forEach(node => node.remove());
+                const withoutLabel = normalizeText(clone.textContent || '');
+                if (withoutLabel) return withoutLabel;
+            }
+            const rawText = normalizeText(option.innerText || option.textContent || '');
+            return rawText.replace(/^[A-HＡ-Ｈ]\s*[.、．:：)）]?\s*/, '').trim();
+        }
+
         getChoiceTarget(optionElement, preferredType = '') {
             if (!optionElement) return null;
-            if (optionElement.matches?.('input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"]')) {
+            if (optionElement.matches?.('input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"], [role="option"]')) {
                 return optionElement;
             }
             const typeSelector = preferredType === 'checkbox'
                 ? 'input[type="checkbox"], [role="checkbox"]'
                 : preferredType === 'radio'
                     ? 'input[type="radio"], [role="radio"]'
-                    : 'input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"]';
-            const nestedInput = optionElement.querySelector(typeSelector);
-            if (nestedInput) return nestedInput;
+                    : 'input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"], [role="option"]';
+            const nestedControls = Array.from(optionElement.querySelectorAll(typeSelector));
+            const visibleControl = nestedControls.find(control => isVisible(control));
+            if (visibleControl) return visibleControl;
+
+            // 超星新版 .answerBg 的真实点击监听挂在容器上；即使内部有隐藏 input，也应点击可见选项容器。
+            if (!optionElement.hasAttribute?.('onclick') && !optionElement.matches?.('[role="radio"], [role="checkbox"], [role="option"]')) {
+                const innerOnclick = optionElement.querySelector?.('.num_option[onclick], .num_option_dx[onclick], .option-letter[onclick]');
+                if (innerOnclick && isVisible(innerOnclick)) return innerOnclick;
+            }
+            if (optionElement.matches?.('.answerBg, [onclick]')) return optionElement;
 
             // mobilelearn 选项没有 input，点击 li 才会触发页面自己的选中逻辑。
             const mobileLi = optionElement.matches?.('li')
                 ? optionElement
                 : optionElement.closest?.('li');
-            if (mobileLi?.querySelector?.('.option-letter, [class*="option-letter"], [class*="optionLetter"]')) return mobileLi;
+            if (mobileLi?.querySelector?.('.option-letter, [class*="option-letter"], [class*="optionLetter"], .num_option, .num_option_dx')) {
+                return mobileLi;
+            }
+            if (nestedControls[0]) {
+                const label = optionElement.querySelector('label') || optionElement.closest('label');
+                if (label && isVisible(label)) return label;
+                if (isVisible(optionElement)) return optionElement;
+                return nestedControls[0];
+            }
 
-            return optionElement.closest('label, [role="radio"], [role="checkbox"]') || optionElement;
+            return optionElement.closest('label, [role="radio"], [role="checkbox"], [role="option"]') || optionElement;
         }
 
         getChoiceState(element) {
             if (!element) return null;
-            if (element instanceof HTMLInputElement && /^(radio|checkbox)$/i.test(element.type)) {
+            if (String(element.tagName || '').toUpperCase() === 'INPUT' && /^(radio|checkbox)$/i.test(element.type || '')) {
                 return Boolean(element.checked);
             }
-            const ariaChecked = element.getAttribute?.('aria-checked');
-            if (ariaChecked === 'true') return true;
-            if (ariaChecked === 'false') return false;
-            const selectedClassPattern = /(^|\s)(checked|selected|select|is-checked|is-selected|active|on|cur|current|choose|chosen)(\s|$)/i;
+
+            const selectedClassPattern = /(^|\s)(checked|selected|select|is-checked|is-selected|active|on|cur|current|choose|chosen|check_answer|check_answer_dx|checked_answer|hover_color|option-selected|is-active)(\s|$)/i;
             const unselectedClassPattern = /(^|\s)(unchecked|unselected|unselect)(\s|$)/i;
+            const selectedSelector = '.checked, .selected, .is-checked, .is-selected, .active, .on, .cur, .current, .choose, .chosen, .check_answer, .check_answer_dx, .checked_answer, .option-selected, .is-active';
+
             const className = String(element.className || '');
             if (selectedClassPattern.test(className)) return true;
-            if (unselectedClassPattern.test(className)) return false;
-            const selectedChild = element.querySelector?.('.checked, .selected, .is-checked, .is-selected, .active, .on, .cur, .current, .choose, .chosen');
-            if (selectedChild) return true;
+            if (element.querySelector?.(selectedSelector)) return true;
+
             const nestedInput = element.querySelector?.('input[type="radio"], input[type="checkbox"]');
+            if (nestedInput?.checked) return true;
+
+            const ariaChecked = element.getAttribute?.('aria-checked');
+            if (ariaChecked === 'true' || element.querySelector?.('[aria-checked="true"]')) return true;
+
+            if (unselectedClassPattern.test(className)) return false;
+            if (ariaChecked === 'false') return false;
             if (nestedInput) return Boolean(nestedInput.checked);
+            if (element.matches?.('.num_option, .num_option_dx') || element.querySelector?.('.num_option, .num_option_dx')) return false;
+
             return null;
         }
 
@@ -1946,32 +2309,58 @@
             if (!element) return false;
             try { element.scrollIntoView?.({ block: 'center', inline: 'nearest' }); } catch { /* ignore */ }
             const ownerWindow = element.ownerDocument?.defaultView || window;
-            const eventNames = ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend', 'click'];
-            for (const name of eventNames) {
+            // 只触发一次真实 click，避免同时 dispatchEvent('click') + element.click() 以及混用 touch 事件，
+            // 导致多选题或切换型选项被连续触发两次（刚选中立刻又被取消）。
+            const preEvents = ['pointerdown', 'mousedown', 'pointerup', 'mouseup'];
+            for (const name of preEvents) {
                 try {
-                    const event = /^touch/.test(name)
-                        ? new ownerWindow.Event(name, { bubbles: true, cancelable: true, composed: true })
-                        : new ownerWindow.MouseEvent(name, { bubbles: true, cancelable: true, composed: true, view: ownerWindow });
+                    const event = new ownerWindow.MouseEvent(name, {
+                        bubbles: true,
+                        cancelable: true,
+                        composed: true,
+                        view: ownerWindow,
+                    });
                     element.dispatchEvent(event);
                 } catch {
                     try { element.dispatchEvent(new Event(name, { bubbles: true, cancelable: true })); } catch { /* ignore */ }
                 }
             }
-            try { element.click?.(); } catch { /* some synthetic elements may reject click */ }
-            return true;
+            if (typeof element.click === 'function') {
+                try {
+                    element.click();
+                    return true;
+                } catch { /* fallback below */ }
+            }
+            try {
+                element.dispatchEvent(new ownerWindow.MouseEvent('click', {
+                    bubbles: true,
+                    cancelable: true,
+                    composed: true,
+                    view: ownerWindow,
+                }));
+                return true;
+            } catch {
+                try {
+                    element.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }));
+                    return true;
+                } catch {
+                    return false;
+                }
+            }
         }
 
         setChoiceState(element, desired) {
-            if (!element || isDisabled(element)) return false;
+            if (!element || isChoiceDisabled(element)) return false;
             const targetState = Boolean(desired);
 
-            if (element instanceof HTMLInputElement && /^(radio|checkbox)$/i.test(element.type)) {
+            if (String(element.tagName || '').toUpperCase() === 'INPUT' && /^(radio|checkbox)$/i.test(element.type || '')) {
                 if (element.checked === targetState) return true;
 
                 try { this.triggerChoiceClick(element); } catch { /* fallback below */ }
                 if (element.checked === targetState) return true;
 
-                const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set;
+                const ownerWindow = element.ownerDocument?.defaultView || window;
+                const setter = Object.getOwnPropertyDescriptor(ownerWindow.HTMLInputElement?.prototype || HTMLInputElement.prototype, 'checked')?.set;
                 if (setter) setter.call(element, targetState);
                 else element.checked = targetState;
                 element.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1989,28 +2378,92 @@
             return after === targetState || (after === null && targetState);
         }
 
-        getOptionLetterMap(questionNode) {
-            const map = new Map();
-            if (!questionNode) return map;
+        getOptionEntries(questionNode, preferredType = '') {
+            const entries = [];
+            if (!questionNode) return entries;
 
             const optionElements = this.getOptionElements(questionNode);
+            const seenLetters = new Set();
             optionElements.forEach((option, index) => {
-                const text = normalizeText(option.innerText || option.textContent || '');
-                const match = this.normalizeOptionLetter(text).match(/^([A-H])\s*[.、．:：)）]?/);
-                const letter = match?.[1] || (index < 8 ? String.fromCharCode(65 + index) : '');
-                if (!letter || map.has(letter)) return;
-                const target = this.getChoiceTarget(option);
-                if (target) map.set(letter, target);
+                const letter = this.getOptionLabelLetter(option, index);
+                const content = this.getOptionContentText(option);
+                const target = this.getChoiceTarget(option, preferredType);
+                if (!target) return;
+                const key = letter && !seenLetters.has(letter) ? letter : '';
+                if (key) seenLetters.add(key);
+                entries.push({ element: option, target, letter: key || letter, content });
             });
 
-            if (!map.size) {
+            if (!entries.length) {
                 const { radios, checkboxes } = this.findAnswerInputs(questionNode);
-                const choices = checkboxes.length ? checkboxes : radios;
+                const choices = preferredType === 'checkbox'
+                    ? (checkboxes.length ? checkboxes : radios)
+                    : preferredType === 'radio'
+                        ? (radios.length ? radios : checkboxes)
+                        : (checkboxes.length ? checkboxes : radios);
                 choices.forEach((choice, index) => {
-                    if (index < 8) map.set(String.fromCharCode(65 + index), choice);
+                    const letter = index < 8 ? String.fromCharCode(65 + index) : '';
+                    const container = choice.closest?.('label, li, .answerBg, [class*="option"]') || choice.parentElement;
+                    const content = container ? this.getOptionContentText(container) : '';
+                    entries.push({ element: container || choice, target: choice, letter, content });
                 });
             }
+            return entries;
+        }
+
+        getOptionLetterMap(questionNode) {
+            const map = new Map();
+            for (const entry of this.getOptionEntries(questionNode)) {
+                if (entry.letter && !map.has(entry.letter)) {
+                    map.set(entry.letter, entry.target);
+                }
+            }
             return map;
+        }
+
+        extractChoiceLetters(answer) {
+            const normalized = this.normalizeOptionLetter(answer)
+                .replace(/^\s*(?:最终答案|正确答案|正確答案|参考答案|參考答案|标准答案|標準答案|答案|ANSWER|选项|OPTION)\s*[:：为是]?\s*/i, '')
+                .trim();
+            if (!normalized) return [];
+
+            // 纯字母或常见分隔符形式：A / A,C / AC / A、C
+            if (/^[A-H](?:\s*[,，、;；|｜\s]\s*[A-H])*$/.test(normalized)) {
+                return Array.from(new Set(normalized.match(/[A-H]/g) || []));
+            }
+            if (/^[A-H]{2,8}$/.test(normalized)) {
+                return Array.from(new Set(normalized.split('')));
+            }
+
+            // 带选项正文的形式：提取独立选项前缀（避免从 DNA / ANSWER 等单词里误提取字母）。
+            const matches = [];
+            const prefixPattern = /(?:^|[\s,，、;；|｜(（\[【])([A-H])(?=$|[\s,，、;；|｜.．:：)）\]】])/g;
+            for (const match of normalized.matchAll(prefixPattern)) {
+                if (match[1]) matches.push(match[1]);
+            }
+            if (matches.length) return Array.from(new Set(matches));
+
+            const singleStart = normalized.match(/^([A-H])(?:\s*[.、．:：)）]|\s|$)/);
+            return singleStart?.[1] ? [singleStart[1]] : [];
+        }
+
+        findOptionEntryForSelected(entries, selected) {
+            if (!entries?.length || !selected) return null;
+            const targetContent = normalizeText(selected.content || '').toLowerCase();
+            if (targetContent) {
+                const exactMatches = entries.filter(entry => normalizeText(entry.content || '').toLowerCase() === targetContent);
+                if (exactMatches.length === 1) return exactMatches[0];
+                const looseMatches = entries.filter(entry => {
+                    const c = normalizeText(entry.content || '').toLowerCase();
+                    return c && (c.includes(targetContent) || targetContent.includes(c));
+                });
+                if (looseMatches.length === 1) return looseMatches[0];
+            }
+            const targetLetter = this.normalizeOptionLetter(selected.letter || '').match(/^([A-H])/)?.[1];
+            if (targetLetter) {
+                return entries.find(entry => entry.letter === targetLetter) || null;
+            }
+            return null;
         }
 
         getJudgementMap(questionNode) {
@@ -2022,8 +2475,7 @@
             const options = this.getOptionElements(questionNode);
             const normalizedOptions = [];
             for (const option of options) {
-                const rawText = normalizeText(option.innerText || option.textContent || '');
-                const text = rawText.replace(/^[A-HＡ-Ｈ]\s*[.、．:：)）]?\s*/, '').trim();
+                const text = this.getOptionContentText(option);
                 const target = this.getChoiceTarget(option, 'radio');
                 if (!target || !text) continue;
                 normalizedOptions.push({ option, text, target });
@@ -2050,7 +2502,7 @@
             return result;
         }
 
-        fillQuestion(questionNode, answer, type) {
+        fillQuestion(questionNode, answer, type, context = {}) {
             this.lastFillError = '';
             if (!questionNode || !normalizeText(answer)) return false;
             const storedType = normalizeText(type || '');
@@ -2066,58 +2518,148 @@
             // 优先相信当前 DOM 的真实控件，而不是旧 session/AI 里缓存的题型。
             // 例如 mobilelearn 有时第 N 题题型缓存为“单选题”，但当前节点实际是 .ofl-ipt 填空。
             if (/填空/.test(cleanType) || (hasBlankInputs && !hasChoiceOptions)) return this.fillBlank(questionNode, answer);
-            if (/判断/.test(cleanType) || (answerIsJudgement && optionElements.length <= 2)) return this.fillJudgement(questionNode, answer);
-            if (/多选/.test(cleanType)) return this.fillMultipleChoice(questionNode, answer);
-            if (/单选/.test(cleanType)) return this.fillSingleChoice(questionNode, answer);
+            if (/判断/.test(cleanType) || (answerIsJudgement && optionElements.length <= 2)) return this.fillJudgement(questionNode, answer, context);
+            if (/多选/.test(cleanType)) return this.fillMultipleChoice(questionNode, answer, context);
+            if (/单选/.test(cleanType)) return this.fillSingleChoice(questionNode, answer, context);
             if (/简答|论述|问答|名词解释|解释题|材料分析|案例分析|翻译|写作|计算题/.test(cleanType)) return this.fillEssay(questionNode, answer);
 
-            if (checkboxes.length) return this.fillMultipleChoice(questionNode, answer);
-            if (radios.length) return answerIsJudgement ? this.fillJudgement(questionNode, answer) : this.fillSingleChoice(questionNode, answer);
+            if (checkboxes.length) return this.fillMultipleChoice(questionNode, answer, context);
+            if (radios.length) return answerIsJudgement ? this.fillJudgement(questionNode, answer, context) : this.fillSingleChoice(questionNode, answer, context);
             if (hasBlankInputs) return this.fillBlank(questionNode, answer);
 
             // 旧 session 里题型可能是“未分类”，但 mobilelearn 单选/多选没有 radio input，
             // 只能通过 li.option-letter 这种自定义选项来回填。
             if (optionElements.length >= 2) {
-                const normalizedAnswer = this.normalizeOptionLetter(answer);
-                const letters = Array.from(new Set(Array.from(normalizedAnswer.matchAll(/[A-H]/g), match => match[0])));
-                if (answerIsJudgement) return this.fillJudgement(questionNode, answer);
-                return letters.length > 1 ? this.fillMultipleChoice(questionNode, answer) : this.fillSingleChoice(questionNode, answer);
+                const letters = this.extractChoiceLetters(answer);
+                if (answerIsJudgement) return this.fillJudgement(questionNode, answer, context);
+                return letters.length > 1 ? this.fillMultipleChoice(questionNode, answer, context) : this.fillSingleChoice(questionNode, answer, context);
             }
 
             this.lastFillError = `未识别到可回填控件；当前DOM题型=${cleanType || '未知'}，缓存题型=${storedType || '未知'}`;
             return false;
         }
 
-        fillSingleChoice(questionNode, answer) {
-            const letterMap = this.getOptionLetterMap(questionNode);
-            const normalizedAnswer = this.normalizeOptionLetter(answer);
-            const letter = normalizedAnswer.match(/(?:答案\s*[:：]?\s*)?([A-H])/)?.[1];
-            if (letter && letterMap.has(letter)) {
-                return this.setChoiceState(letterMap.get(letter), true);
+        resolveIntendedChoiceTargets(questionNode, answer, type, context = {}) {
+            const entries = this.getOptionEntries(questionNode);
+            if (!entries.length) return [];
+
+            const selectedOptions = Array.isArray(context?.selectedOptions) ? context.selectedOptions : [];
+            if (selectedOptions.length) {
+                const matched = selectedOptions
+                    .map(selected => this.findOptionEntryForSelected(entries, selected))
+                    .filter(Boolean);
+                if (matched.length) return matched.map(entry => entry.target);
+            }
+
+            const cleanType = normalizeText(type || '');
+            if (/判断/.test(cleanType)) {
+                const judgementMap = this.getJudgementMap(questionNode);
+                const text = normalizeText(answer).replace(/[。.!！]/g, '');
+                if (/^(对|對|正确|正確|√|是|T|True|yes)$/i.test(text) && judgementMap.true) return [judgementMap.true];
+                if (/^(错|錯|错误|錯誤|×|否|F|False|no)$/i.test(text) && judgementMap.false) return [judgementMap.false];
+            }
+
+            const letters = this.extractChoiceLetters(answer);
+            if (letters.length) {
+                return letters
+                    .map(letter => entries.find(entry => entry.letter === letter)?.target)
+                    .filter(Boolean);
+            }
+            return [];
+        }
+
+        async fillQuestionAsync(questionNode, answer, type, context = {}) {
+            if (this.fillQuestion(questionNode, answer, type, context)) return true;
+
+            const intendedTargets = this.resolveIntendedChoiceTargets(questionNode, answer, type, context);
+            if (!intendedTargets.length) return false;
+
+            // 等待 Vue/React nextTick 刷新 DOM 选中态，避免在异步渲染前误判失败或重复点击。
+            await sleep(25);
+            if (intendedTargets.every(target => this.getChoiceState(target) === true)) {
+                this.lastFillError = '';
+                return true;
+            }
+
+            // 仅当目标仍明确处于 false（未选中）时，尝试一次内部编号/标签触发节点兜底。
+            let retried = false;
+            for (const target of intendedTargets) {
+                if (this.getChoiceState(target) !== false) continue;
+                const innerTrigger = target.querySelector?.('.num_option, .num_option_dx, .option-letter, label, a');
+                if (innerTrigger && innerTrigger !== target && !isChoiceDisabled(innerTrigger)) {
+                    this.triggerChoiceClick(innerTrigger);
+                    retried = true;
+                }
+            }
+            if (!retried) return false;
+
+            await sleep(25);
+            const verified = intendedTargets.every(target => this.getChoiceState(target) !== false);
+            if (verified) this.lastFillError = '';
+            return verified;
+        }
+
+        fillSingleChoice(questionNode, answer, context = {}) {
+            const entries = this.getOptionEntries(questionNode, 'radio');
+            const selectedOptions = Array.isArray(context?.selectedOptions) ? context.selectedOptions : [];
+            if (selectedOptions.length) {
+                const matched = this.findOptionEntryForSelected(entries, selectedOptions[0]);
+                if (matched) return this.setChoiceState(matched.target, true);
+            }
+
+            const letters = this.extractChoiceLetters(answer);
+            const letter = letters[0];
+            if (letter) {
+                const entry = entries.find(item => item.letter === letter);
+                if (entry) return this.setChoiceState(entry.target, true);
             }
             return this.fillByOptionText(questionNode, answer, 'radio');
         }
 
-        fillMultipleChoice(questionNode, answer) {
-            const letterMap = this.getOptionLetterMap(questionNode);
-            const normalizedAnswer = this.normalizeOptionLetter(answer);
-            const letters = Array.from(new Set(Array.from(normalizedAnswer.matchAll(/[A-H]/g), match => match[0])));
+        fillMultipleChoice(questionNode, answer, context = {}) {
+            const entries = this.getOptionEntries(questionNode, 'checkbox');
+            const selectedOptions = Array.isArray(context?.selectedOptions) ? context.selectedOptions : [];
+            if (selectedOptions.length && entries.length) {
+                const matchedEntries = selectedOptions
+                    .map(selected => this.findOptionEntryForSelected(entries, selected))
+                    .filter(Boolean);
+                if (matchedEntries.length) {
+                    const desiredTargets = new Set(matchedEntries.map(entry => entry.target));
+                    for (const entry of entries) {
+                        this.setChoiceState(entry.target, desiredTargets.has(entry.target));
+                    }
+                    return matchedEntries.every(entry => this.getChoiceState(entry.target) !== false);
+                }
+            }
+
+            const letters = this.extractChoiceLetters(answer);
             if (!letters.length) return this.fillByOptionText(questionNode, answer, 'checkbox');
 
             const desired = new Set(letters);
-            for (const [letter, target] of letterMap) {
-                this.setChoiceState(target, desired.has(letter));
+            const matchedTargets = [];
+            for (const entry of entries) {
+                const shouldSelect = Boolean(entry.letter && desired.has(entry.letter));
+                if (shouldSelect) matchedTargets.push(entry);
+                this.setChoiceState(entry.target, shouldSelect);
             }
-            return letters.every(letter => letterMap.has(letter) && this.getChoiceState(letterMap.get(letter)) !== false);
+            return letters.every(letter => {
+                const entry = entries.find(item => item.letter === letter);
+                return entry && this.getChoiceState(entry.target) !== false;
+            });
         }
 
-        fillJudgement(questionNode, answer) {
+        fillJudgement(questionNode, answer, context = {}) {
             const judgementMap = this.getJudgementMap(questionNode);
             const text = normalizeText(answer).replace(/[。.!！]/g, '');
             const isTrue = /^(对|對|正确|正確|√|是|T|True|yes)$/i.test(text);
             const isFalse = /^(错|錯|错误|錯誤|×|否|F|False|no)$/i.test(text);
             if (isTrue && judgementMap.true) return this.setChoiceState(judgementMap.true, true);
             if (isFalse && judgementMap.false) return this.setChoiceState(judgementMap.false, true);
+
+            const selectedOptions = Array.isArray(context?.selectedOptions) ? context.selectedOptions : [];
+            if (selectedOptions.length || /^[A-H]$/i.test(text)) {
+                return this.fillSingleChoice(questionNode, answer, context);
+            }
             return false;
         }
 
@@ -2490,14 +3032,33 @@
             const answerText = normalizeText(answer).toLowerCase();
             if (!answerText) return false;
 
-            for (const option of this.getOptionElements(questionNode)) {
-                const text = normalizeText(option.innerText || option.textContent || '');
-                const contentOnly = text.replace(/^[A-HＡ-Ｈ]\s*[.、．:：)）]?\s*/, '');
-                if (!contentOnly) continue;
-                const normalizedContent = contentOnly.toLowerCase();
-                if (!answerText.includes(normalizedContent) && !normalizedContent.includes(answerText)) continue;
-                const target = this.getChoiceTarget(option, inputType);
-                if (target && this.setChoiceState(target, true)) return true;
+            const entries = this.getOptionEntries(questionNode, inputType);
+            if (inputType === 'checkbox') {
+                const fragments = answerText
+                    .split(/\s*[|｜;；,，、\r\n]+\s*/)
+                    .map(part => part.replace(/^[a-h]\s*[.、．:：)）]?\s*/i, '').trim())
+                    .filter(Boolean);
+                const matchedTargets = new Set();
+                for (const entry of entries) {
+                    const content = normalizeText(entry.content || '').toLowerCase();
+                    if (!content) continue;
+                    const hit = (fragments.length ? fragments : [answerText]).some(fragment =>
+                        fragment === content || fragment.includes(content) || content.includes(fragment)
+                    );
+                    if (hit) matchedTargets.add(entry.target);
+                }
+                if (!matchedTargets.size) return false;
+                for (const entry of entries) {
+                    this.setChoiceState(entry.target, matchedTargets.has(entry.target));
+                }
+                return Array.from(matchedTargets).every(target => this.getChoiceState(target) !== false);
+            }
+
+            for (const entry of entries) {
+                const content = normalizeText(entry.content || '').toLowerCase();
+                if (!content) continue;
+                if (!answerText.includes(content) && !content.includes(answerText)) continue;
+                if (entry.target && this.setChoiceState(entry.target, true)) return true;
             }
             return false;
         }
@@ -2874,7 +3435,7 @@
             const url = normalizeText(provider?.url).toLowerCase();
             if (provider?.isOfficialDeepSeek) return false;
             if (this.isAgnesProvider(provider)) return true;
-            if (/vision|vl|qwen\d*(?:\.\d+)?-vl|qwen.*vl|gpt-4o|gpt-4\.1|gpt-5|gemini|claude|pixtral|llava|glm-[45]v|glm-.*v|hunyuan-vision|doubao|seed|minimax/i.test(model)) return true;
+            if (/vision|vl|qwen\d*(?:\.\d+)?-vl|qwen.*vl|qwen3\.6|qwen3\.8|qwen4|inkling|minicpm-?v|ornith|gemma\s*4|tiel|gpt-4o|gpt-4\.1|gpt-5|gemini|claude|pixtral|llava|glm-[45]v|glm-.*v|hunyuan-vision|doubao|seed|minimax/i.test(model)) return true;
             if (/openai|azure|dashscope|bigmodel|siliconflow|volcengine|ark|googleapis|anthropic|moonshot|openrouter|minimax|hunyuan|agnes/i.test(url)) return true;
             return false;
         }
@@ -3103,12 +3664,21 @@
             ];
         }
 
-        buildPrompt({ type, question, options, imageOcrText = '', imageCount = 0 }) {
-            const optionsText = options?.length
+        buildPromptDetails({ type, question, options, imageOcrText = '', imageCount = 0 }) {
+            const optionEntries = Array.isArray(options)
                 ? options.map((opt, i) => {
-                    const content = normalizeText(opt).replace(/^[A-H\uFF21-\uFF28]\s*[.\u3001\uFF0E:\uFF1A)\uFF09]\s*/, '');
-                    return `  ${String.fromCharCode(65 + i)}. ${content}`;
-                }).join('\n')
+                    const rawText = normalizeText(opt);
+                    const prefixMatch = rawText.match(/^([A-H\uFF21-\uFF28])\s*[.\u3001\uFF0E:\uFF1A)\uFF09]\s*(.*)$/);
+                    const rawLetter = prefixMatch?.[1]
+                        ? prefixMatch[1].replace(/[\uFF21-\uFF28]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).toUpperCase()
+                        : (i < 8 ? String.fromCharCode(65 + i) : '');
+                    const content = prefixMatch ? normalizeText(prefixMatch[2]) : rawText;
+                    const promptLetter = i < 8 ? String.fromCharCode(65 + i) : rawLetter;
+                    return { promptLetter, rawLetter, content, raw: rawText };
+                })
+                : [];
+            const optionsText = optionEntries.length
+                ? optionEntries.map(entry => `  ${entry.promptLetter}. ${entry.content}`).join('\n')
                 : '（无选项）';
 
             let typeInstruction = '';
@@ -3134,13 +3704,57 @@
                 ? `\n\n图片OCR内容：\n${imageOcrText}`
                 : '';
 
-            return `${typeInstruction}
+            const prompt = `${typeInstruction}
 不要解释，不要复述题目，不要使用 Markdown，不要输出 JSON。
 
 题目：${question}${imageHint}${ocrBlock}
 
 选项：
 ${optionsText}`;
+            return { prompt, optionEntries };
+        }
+
+        buildPrompt(params) {
+            return this.buildPromptDetails(params).prompt;
+        }
+
+        resolveChoiceResult(result, optionEntries = [], type = '') {
+            if (!result || !optionEntries.length) return result;
+            const cleanType = normalizeText(type || '');
+            if (/填空|简答|论述|问答|名词解释|解释题|材料分析|案例分析|翻译|写作|计算题/.test(cleanType)) {
+                return result;
+            }
+            const answerText = normalizeText(result.answer || '')
+                .replace(/[\uFF21-\uFF28]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+                .toUpperCase();
+            if (!answerText) return result;
+
+            let promptLetters = [];
+            if (/^[A-H](?:\s*[,，、;；\s]\s*[A-H])*$/.test(answerText)) {
+                promptLetters = Array.from(new Set(answerText.match(/[A-H]/g) || []));
+            } else if (/^[A-H]{2,8}$/.test(answerText)) {
+                promptLetters = Array.from(new Set(answerText.split('')));
+            } else {
+                const startMatch = answerText.match(/^([A-H])\s*[.、．:：)）]\s*/);
+                if (startMatch?.[1]) promptLetters = [startMatch[1]];
+            }
+
+            if (!promptLetters.length) return result;
+
+            const selectedOptions = promptLetters
+                .map(promptLetter => optionEntries.find(entry => entry.promptLetter === promptLetter))
+                .filter(Boolean)
+                .map(entry => ({
+                    letter: entry.rawLetter || entry.promptLetter,
+                    content: entry.content,
+                }));
+            if (!selectedOptions.length) return result;
+
+            return {
+                ...result,
+                answer: selectedOptions.map(item => item.letter).join(','),
+                selectedOptions,
+            };
         }
 
         resolveProviderSettings() {
@@ -3152,7 +3766,8 @@ ${optionsText}`;
             let protocol = normalizeText(settings.aiApiProtocol || 'openai').toLowerCase();
             protocol = protocol === 'anthropic' ? 'anthropic' : 'openai';
 
-            if (!apiKey) throw new Error('未配置 AI API Key，请在设置中填写');
+            const isLocal = isLocalApiEndpoint(apiBase);
+            if (!apiKey && !isLocal) throw new Error('未配置 AI API Key，请在设置中填写');
             if (!/^https?:\/\//i.test(apiBase)) throw new Error('AI API 地址格式不正确');
 
             let parsed;
@@ -3166,12 +3781,15 @@ ${optionsText}`;
             let isOfficialDeepSeek = hostname === 'api.deepseek.com';
             const path = parsed.pathname.replace(/\/+$/, '');
 
-            // 容错：常见 OpenAI-compatible 服务如果少填了 /v1 或 compatible-mode/v1，自动补齐。
+            // 容错：常见 OpenAI-compatible 服务以及本地推理/网关地址如果少填了 /v1，自动补齐。
             if (/dashscope\.aliyuncs\.com$/i.test(hostname) && /\/compatible-mode$/i.test(path)) {
                 parsed.pathname = `${path}/v1`;
                 apiBase = parsed.toString().replace(/\/+$/, '');
             } else if (/(?:api\.)?moonshot\.(?:cn|ai)$|api\.openai\.com$|api\.minimax\.io$|apihub\.agnes-ai\.com$|api\.hunyuan\.cloud\.tencent\.com$/i.test(hostname) && !/\/v1$/i.test(path) && !/\/chat\/completions$/i.test(path)) {
                 parsed.pathname = `${path || ''}/v1`.replace(/\/+/g, '/');
+                apiBase = parsed.toString().replace(/\/+$/, '');
+            } else if (isLocal && protocol === 'openai' && !path) {
+                parsed.pathname = '/v1';
                 apiBase = parsed.toString().replace(/\/+$/, '');
             }
 
@@ -3191,7 +3809,7 @@ ${optionsText}`;
                     : `${normalizedBase}/chat/completions`;
             }
 
-            return { apiKey, model, url, apiBase: normalizedBase, protocol, isOfficialDeepSeek, aiThinkingEnabled };
+            return { apiKey, model, url, apiBase: normalizedBase, protocol, isOfficialDeepSeek, isLocal, aiThinkingEnabled };
         }
 
         getProviderTemperature(provider) {
@@ -3212,7 +3830,7 @@ ${optionsText}`;
 
         isLikelyReasoningModel(model = '') {
             const text = normalizeText(model).toLowerCase();
-            return /(^o\d|^o[1-9]|gpt-[5-9]|gpt-oss|reason|thinking|think|qwq|qvq|qwen3|deepseek-r1|deepseek-v\d|kimi-k2|glm-4\.5|glm-4\.7|glm-5|minimax-m[23]|doubao.*thinking|seed.*thinking)/i.test(text);
+            return /(^o\d|^o[1-9]|gpt-[5-9]|gpt-oss|reason|thinking|think|qwq|qvq|qwen3|qwen4|inkling|deepseek-r1|deepseek-v\d|kimi-k2|kimi-k3|glm-4\.5|glm-4\.7|glm-5|minimax-m[23]|doubao.*thinking|seed.*thinking)/i.test(text);
         }
 
         applyThinkingControlToPayload(payload, provider) {
@@ -3247,6 +3865,13 @@ ${optionsText}`;
             // DeepSeek 官方 V4：支持 enabled / disabled 两种显式模式。
             if (provider?.isOfficialDeepSeek && /^deepseek-v4-/i.test(model)) {
                 add('thinking', { type: enabled ? 'enabled' : 'disabled' });
+                if (enabled) bumpMaxTokens(4096);
+                return applied;
+            }
+
+            // 本地 PolyStrata 引擎及 Magpie 本地网关：使用标准 reasoning_effort 控制（none 关闭 / medium 开启）。
+            if (provider?.isLocal || /^(?:polystrata|workbuddy)\//i.test(model) || /^(?:qwen4-|inkling-)/i.test(model)) {
+                add('reasoning_effort', enabled ? 'medium' : 'none');
                 if (enabled) bumpMaxTokens(4096);
                 return applied;
             }
@@ -3429,12 +4054,13 @@ ${optionsText}`;
 
             const thinkingFields = this.applyThinkingControlToPayload(payload, provider);
 
+            const requestTimeout = provider?.isLocal ? 180000 : 45000;
             const requestOnce = requestPayload => new Promise((resolve, reject) => {
                 const headers = {
                     'Content-Type': 'application/json',
-                    'x-api-key': provider.apiKey,
                     'anthropic-version': '2023-06-01',
                 };
+                if (provider.apiKey) headers['x-api-key'] = provider.apiKey;
                 if (typeof GM_xmlhttpRequest === 'undefined') {
                     fetch(provider.url, { method: 'POST', headers, body: JSON.stringify(requestPayload) })
                         .then(async response => {
@@ -3450,6 +4076,7 @@ ${optionsText}`;
                     method: 'POST',
                     url: provider.url,
                     headers,
+                    anonymous: true,
                     data: JSON.stringify(requestPayload),
                     onload(response) {
                         const status = Number(response.status) || 0;
@@ -3468,7 +4095,7 @@ ${optionsText}`;
                     },
                     onerror() { reject(new Error('API 网络请求失败，请检查 API 地址、代理和网络连接')); },
                     ontimeout() { reject(new Error('API 请求超时，请稍后重试或调大答题间隔')); },
-                    timeout: 45000,
+                    timeout: requestTimeout,
                 });
             });
 
@@ -3550,14 +4177,16 @@ ${optionsText}`;
                 throw new Error(`API 返回空内容（模型：${data?.model || provider.model}${finishReason ? `，结束原因：${finishReason}` : ''}）`);
             };
 
+            const requestTimeout = provider?.isLocal ? 180000 : 45000;
             const requestOnce = requestPayload => new Promise((resolve, reject) => {
+                const headers = {
+                    'Content-Type': 'application/json',
+                };
+                if (provider.apiKey) headers['Authorization'] = `Bearer ${provider.apiKey}`;
                 if (typeof GM_xmlhttpRequest === 'undefined') {
                     fetch(provider.url, {
                         method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Authorization': `Bearer ${provider.apiKey}`,
-                        },
+                        headers,
                         body: JSON.stringify(requestPayload),
                     })
                     .then(async response => {
@@ -3577,10 +4206,8 @@ ${optionsText}`;
                 GM_xmlhttpRequest({
                     method: 'POST',
                     url: provider.url,
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${provider.apiKey}`,
-                    },
+                    headers,
+                    anonymous: true,
                     data: JSON.stringify(requestPayload),
                     onload(response) {
                         const status = Number(response.status) || 0;
@@ -3598,12 +4225,14 @@ ${optionsText}`;
                         }
                     },
                     onerror() {
-                        reject(new Error('API 网络请求失败，请检查 API 地址、代理和网络连接'));
+                        reject(new Error(provider?.isLocal
+                            ? '本地 AI 网络请求失败，请确认 PolyStrata / Magpie 服务已启动且端口正确'
+                            : 'API 网络请求失败，请检查 API 地址、代理和网络连接'));
                     },
                     ontimeout() {
                         reject(new Error('API 请求超时，请稍后重试或调大答题间隔'));
                     },
-                    timeout: 45000,
+                    timeout: requestTimeout,
                 });
             });
 
@@ -3701,23 +4330,35 @@ ${optionsText}`;
                         .replace(/[，、\s]+/g, ',');
                     return { answer, confidence: 0.5 };
                 }
-                if (/^(对|错|正确|错误|是|否)$/.test(cleaned)) {
+                if (/^(对|错|正确|错误|對|錯|正確|錯誤|是|否)$/.test(cleaned)) {
                     return { answer: cleaned, confidence: 0.5 };
                 }
             }
 
+            if (/多选/.test(cleanType)) {
+                const lineLetters = lines
+                    .map(line => line.replace(/[Ａ-Ｈ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).match(/^([A-H])\s*[.、．:：)）]\s*\S+/)?.[1])
+                    .filter(Boolean);
+                if (lineLetters.length >= 2) {
+                    return { answer: Array.from(new Set(lineLetters)).join(','), confidence: 0.45 };
+                }
+            }
             if (/单选/.test(cleanType)) {
-                const match = text.match(/(?:最终答案|正确答案|答案|answer|选项)?\s*[:：为是]?\s*\b([A-H])\b(?!\s*[,，、]\s*[A-H])/i);
+                const explicitMatches = Array.from(text.matchAll(/(?:最终答案|正确答案|正確答案|答案|answer|选|选项)\s*[:：为是]?\s*([A-H])(?=$|[\s.、．,，。!！)）])/gi));
+                if (explicitMatches.length) {
+                    return { answer: explicitMatches[explicitMatches.length - 1][1].toUpperCase(), confidence: 0.45 };
+                }
+                const match = text.match(/(?:^|\n)\s*([A-H])\s*[.、．:：)）]/i) || text.match(/\b([A-H])\b(?!\s*[,，、]\s*[A-H])/i);
                 if (match?.[1]) return { answer: match[1].toUpperCase(), confidence: 0.4 };
             }
             if (/多选/.test(cleanType)) {
-                const match = text.match(/(?:最终答案|正确答案|答案|answer|选项)?\s*[:：为是]?\s*([A-H](?:\s*[,，、\s]\s*[A-H])+)/i);
+                const match = text.match(/(?:最终答案|正确答案|正確答案|答案|answer|选项)?\s*[:：为是]?\s*([A-H](?:\s*[,，、\s]\s*[A-H])+)/i);
                 if (match?.[1]) {
                     return { answer: match[1].replace(/[，、\s]+/g, ',').toUpperCase(), confidence: 0.4 };
                 }
             }
             if (/判断/.test(cleanType)) {
-                const matches = Array.from(text.matchAll(/(?:^|[：:\s])(对|错|正确|错误)(?=$|[。.!！\s])/g));
+                const matches = Array.from(text.matchAll(/(?:^|[：:\s])(对|错|正确|错误|對|錯|正確|錯誤)(?=$|[。.!！\s])/g));
                 if (matches.length) return { answer: matches[matches.length - 1][1], confidence: 0.4 };
             }
 
@@ -3799,7 +4440,7 @@ ${optionsText}`;
                 if (ocrText) imageModeUsed = 'ocr';
             }
 
-            const visionPrompt = this.buildPrompt({
+            const { prompt: visionPrompt, optionEntries } = this.buildPromptDetails({
                 type,
                 question,
                 options,
@@ -3817,7 +4458,11 @@ ${optionsText}`;
                         if (!prepared.sources.length) {
                             throw new Error(prepared.errors.length ? prepared.errors.join('；') : '没有可发送给多模态模型的图片');
                         }
-                        const result = await this.runVisionAnswer(visionPrompt, type, prepared.sources);
+                        const result = this.resolveChoiceResult(
+                            await this.runVisionAnswer(visionPrompt, type, prepared.sources),
+                            optionEntries,
+                            type
+                        );
                         this.setVisionCache(provider, true, strategy);
                         result.imageModeUsed = ocrText ? `ocr+vision-${strategy}` : `vision-${strategy}`;
                         const prepareWarning = [
@@ -3844,14 +4489,18 @@ ${optionsText}`;
                 console.warn('[CXAE] 多模态识图全部失败，尝试降级。', visionWarning);
             }
 
-            const textPrompt = this.buildPrompt({
+            const { prompt: textPrompt } = this.buildPromptDetails({
                 type,
                 question,
                 options,
                 imageOcrText: ocrText,
                 imageCount: ocrText ? imageList.length : 0,
             });
-            let result = await this.runTextAnswer(textPrompt, type);
+            let result = this.resolveChoiceResult(
+                await this.runTextAnswer(textPrompt, type),
+                optionEntries,
+                type
+            );
             result.imageModeUsed = ocrText ? 'ocr' : 'text';
             if (hasImages) {
                 if (ocrText) {
@@ -3864,9 +4513,98 @@ ${optionsText}`;
             return result;
         }
 
+        async fetchAvailableModels() {
+            const provider = this.resolveProviderSettings();
+            const base = provider.apiBase
+                .replace(/\/(?:chat\/completions|messages|models)$/i, '')
+                .replace(/\/+$/, '');
+            const url = `${base}/models`;
+            const headers = {};
+            if (provider.protocol === 'anthropic') {
+                headers['anthropic-version'] = '2023-06-01';
+                if (provider.apiKey) headers['x-api-key'] = provider.apiKey;
+            } else if (provider.apiKey) {
+                headers['Authorization'] = `Bearer ${provider.apiKey}`;
+            }
+
+            const extractError = (status, statusText, bodyText = '') => {
+                let detail = '';
+                try {
+                    const parsed = JSON.parse(bodyText || '{}');
+                    detail = normalizeText(parsed?.error?.message || parsed?.message || '');
+                } catch { /* ignore */ }
+                return `拉取模型失败（${status || '网络错误'}）：${detail || statusText || '接口不支持 /models'}`;
+            };
+
+            const parseModels = rawData => {
+                const list = Array.isArray(rawData)
+                    ? rawData
+                    : (Array.isArray(rawData?.data) ? rawData.data : (Array.isArray(rawData?.models) ? rawData.models : []));
+                const result = [];
+                const seen = new Set();
+                for (const item of list) {
+                    const id = normalizeText(typeof item === 'string' ? item : (item?.id || item?.model || item?.name || ''));
+                    if (!id || seen.has(id)) continue;
+                    seen.add(id);
+                    const display = normalizeText(typeof item === 'string' ? '' : (item?.display_name || item?.name || ''));
+                    const supportsImage = Array.isArray(item?.input_modalities) && item.input_modalities.includes('image');
+                    let label = display && display !== id ? `${id}（${display}）` : id;
+                    if (supportsImage && !/识图|vision|vl/i.test(label)) label += ' · 识图';
+                    result.push({ id, label });
+                    if (result.length >= 200) break;
+                }
+                if (!result.length) throw new Error('接口未返回可用模型列表，请在下方手动填写模型名');
+                saveCachedFetchedModels(provider.apiBase, result);
+                return { url, models: result };
+            };
+
+            const timeout = provider.isLocal ? 15000 : 20000;
+            const requestJson = () => new Promise((resolve, reject) => {
+                if (typeof GM_xmlhttpRequest === 'undefined') {
+                    fetch(url, { method: 'GET', headers })
+                        .then(async response => {
+                            const text = await response.text();
+                            if (!response.ok) throw new Error(extractError(response.status, response.statusText, text));
+                            return JSON.parse(text);
+                        })
+                        .then(resolve)
+                        .catch(reject);
+                    return;
+                }
+                GM_xmlhttpRequest({
+                    method: 'GET',
+                    url,
+                    headers,
+                    anonymous: true,
+                    timeout,
+                    onload(response) {
+                        const status = Number(response.status) || 0;
+                        if (status < 200 || status >= 300) {
+                            reject(new Error(extractError(status, response.statusText, response.responseText)));
+                            return;
+                        }
+                        try {
+                            resolve(JSON.parse(response.responseText || '{}'));
+                        } catch {
+                            reject(new Error(`模型列表响应不是有效 JSON：${(response.responseText || '').slice(0, 140)}`));
+                        }
+                    },
+                    onerror() {
+                        reject(new Error(provider.isLocal
+                            ? '本地 AI 模型列表请求失败，请确认 PolyStrata / Magpie 服务已启动'
+                            : '拉取模型列表网络请求失败，请检查地址和代理'));
+                    },
+                    ontimeout() {
+                        reject(new Error('拉取模型列表超时'));
+                    },
+                });
+            });
+
+            return parseModels(await requestJson());
+        }
+
         async testConnection() {
-            const settings = this.getSettings();
-            if (!normalizeText(settings.aiApiKey)) throw new Error('未配置 API Key');
+            this.resolveProviderSettings();
 
             const messages = [
                 { role: 'user', content: '请只回复：连接成功' },
@@ -3877,7 +4615,6 @@ ${optionsText}`;
 
         async testVisionSupport() {
             const settings = this.getSettings();
-            if (!normalizeText(settings.aiApiKey)) throw new Error('未配置 API Key');
             const provider = this.resolveProviderSettings();
             const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lw7nWQAAAABJRU5ErkJggg==';
             const publicTestImage = 'https://dummyimage.com/96x48/ffffff/000000.png&text=OK';
@@ -4020,7 +4757,7 @@ ${optionsText}`;
             }
 
             const settings = this.settingsStore.load();
-            if (!normalizeText(settings.aiApiKey)) {
+            if (!normalizeText(settings.aiApiKey) && !isLocalApiEndpoint(settings.aiApiBase)) {
                 this.report('请先在设置中填写 AI API Key，并点击“测试连接”', 'error');
                 return;
             }
@@ -4104,7 +4841,7 @@ ${optionsText}`;
                             failed += 1;
                             lastError = 'AI 未返回可识别答案';
                             console.warn(`[CXAE] AI答题 第${index + 1}题 未获取到答案`);
-                        } else if (this.adapter.fillQuestion(node, result.answer, item.type)) {
+                        } else if (await this.adapter.fillQuestionAsync(node, result.answer, liveItem.type || item.type, { selectedOptions: result.selectedOptions })) {
                             success += 1;
                             this.recordGeneratedAnswer(item, result, Number(item.order) || index + 1, targets.length);
                             console.log(
@@ -4213,6 +4950,7 @@ ${optionsText}`;
                     ...item,
                     order: Number(order) || Number(item.order) || 0,
                     answer: normalizeText(result.answer),
+                    selectedOptions: Array.isArray(result.selectedOptions) ? result.selectedOptions : undefined,
                     source: 'ai-generated',
                     confidence: Number(result.confidence) || 0,
                     sourceUrl: location.href,
@@ -4299,7 +5037,7 @@ ${optionsText}`;
                             task.failed += 1;
                             task.lastError = `第 ${order} 题：AI 未返回可识别答案`;
                             console.warn(`[CXAE] AI自动翻页 第${order}题 未获取到答案`);
-                        } else if (this.adapter.fillQuestion(target.node, result.answer, item.type)) {
+                        } else if (await this.adapter.fillQuestionAsync(target.node, result.answer, liveItem.type || item.type, { selectedOptions: result.selectedOptions })) {
                             task.success += 1;
                             task.lastError = '';
                             this.recordGeneratedAnswer(item, result, order, task.total);
@@ -4386,7 +5124,7 @@ ${optionsText}`;
                     }
                     used.add(node);
 
-                    if (this.adapter.fillQuestion(node, item.answer, item.type)) success += 1;
+                    if (await this.adapter.fillQuestionAsync(node, item.answer, item.type, { selectedOptions: item.selectedOptions })) success += 1;
                     else failed += 1;
 
                     if ((index + 1) % 5 === 0) {
@@ -4650,12 +5388,12 @@ ${optionsText}`;
                                 </div>
                                 <div style="margin-bottom: 8px;">
                                     <label class="input-label">API Key</label>
-                                    <input class="input-field" type="password" data-setting="aiApiKey" placeholder="输入你的 API Key">
+                                    <input class="input-field" type="password" data-setting="aiApiKey" placeholder="输入你的 API Key（本地接口可留空）">
                                 </div>
                                 <div class="input-row">
                                     <div style="flex: 1;">
                                         <label class="input-label">API 地址</label>
-                                        <input class="input-field" type="text" data-setting="aiApiBase" placeholder="https://api.deepseek.com">
+                                        <input class="input-field" type="text" data-setting="aiApiBase" placeholder="https://api.deepseek.com 或 http://127.0.0.1:18085/v1">
                                     </div>
                                 </div>
                                 <div class="input-row" style="margin-top: 8px;">
@@ -4667,12 +5405,17 @@ ${optionsText}`;
                                         </select>
                                     </div>
                                 </div>
-                                <div class="input-row" style="margin-top: 8px;">
-                                    <div style="flex: 1;">
-                                        <label class="input-label">模型</label>
-                                        <input class="input-field" type="text" data-setting="aiModel" placeholder="deepseek-v4-flash">
+                                <div style="margin-top: 8px;">
+                                    <label class="input-label">模型选择（预设 / 拉取）</label>
+                                    <div class="input-row" style="margin-bottom: 6px;">
+                                        <select class="input-field" data-role="model-select" aria-label="选择模型" style="min-width: 0;"></select>
+                                        <button class="btn-sm" type="button" data-action="fetch-models" title="从当前 API 地址的 /models 接口拉取可用模型">拉取列表</button>
                                     </div>
-                                    <button class="btn-sm" type="button" data-action="test-ai">测试连接</button>
+                                    <label class="input-label">模型名称（可自己填写）</label>
+                                    <div class="input-row">
+                                        <input class="input-field" type="text" data-setting="aiModel" placeholder="qwen4-35b-a3b-ud-q4_k_xl 或 deepseek-v4-flash">
+                                        <button class="btn-sm" type="button" data-action="test-ai">测试连接</button>
+                                    </div>
                                 </div>
                                 <div class="settings" style="margin-top: 8px;">
                                     <label class="setting"><span>打开思考（支持时更慢、更耗额度）</span><span class="switch"><input type="checkbox" data-setting="aiThinkingEnabled"><span></span></span></label>
@@ -4754,17 +5497,108 @@ ${optionsText}`;
                 settings.aiModel = preset.model || settings.aiModel;
                 settings.imageQuestionMode = preset.imageQuestionMode || settings.imageQuestionMode || 'auto';
                 settings.imageSendMode = preset.imageSendMode || settings.imageSendMode || 'auto';
+                if (!normalizeText(settings.aiApiKey) && preset.defaultApiKey) {
+                    settings.aiApiKey = preset.defaultApiKey;
+                }
             }
             this.settingsStore.save(settings);
             this.applySettings();
             this.updateProviderNote();
             if (preset.id !== 'custom') {
-                this.setAiStatus(`已套用：${preset.name}。请确认 API Key 和模型是否已在控制台开通。`, 'active');
+                const hint = preset.allowEmptyKey || isLocalApiEndpoint(preset.apiBase)
+                    ? `已套用：${preset.name}。请确认本地服务已启动（本地地址无需额外配置云端密钥）。`
+                    : `已套用：${preset.name}。请确认 API Key 和模型是否已在控制台开通。`;
+                this.setAiStatus(hint, 'active');
             }
         }
 
+        getAvailableModelOptions(settingsOverride = null) {
+            const settings = settingsOverride || this.settingsStore.load();
+            const preset = getAiProviderPreset(settings.aiProviderPreset || 'custom');
+            const apiBase = normalizeText(settings.aiApiBase || preset.apiBase || '');
+            const cacheKey = normalizeModelCacheKey(apiBase);
+
+            let curated = Array.isArray(preset?.models)
+                ? preset.models.map(normalizeModelOption).filter(Boolean)
+                : [];
+            if ((!curated.length || preset.id === 'custom') && cacheKey) {
+                const matchedPresets = AI_PROVIDER_PRESETS.filter(item =>
+                    item.id !== 'custom' && normalizeModelCacheKey(item.apiBase) === cacheKey
+                );
+                curated = matchedPresets.flatMap(item =>
+                    (Array.isArray(item.models) ? item.models : []).map(normalizeModelOption).filter(Boolean)
+                );
+            }
+
+            const curatedById = new Map();
+            curated.forEach(item => {
+                if (!curatedById.has(item.id)) curatedById.set(item.id, item);
+            });
+
+            const fetched = getCachedFetchedModels(apiBase);
+            const merged = [];
+            const seen = new Set();
+            const pushOption = option => {
+                const normalized = normalizeModelOption(option);
+                if (!normalized || seen.has(normalized.id)) return;
+                seen.add(normalized.id);
+                merged.push(normalized);
+            };
+
+            if (fetched.length > 0 && (preset.id === 'polystrata-local' || preset.id === 'custom')) {
+                const fetchedById = new Map(fetched.map(item => [item.id, item]));
+                const defaultId = normalizeText(preset.model);
+                if (defaultId && fetchedById.has(defaultId)) {
+                    pushOption(curatedById.get(defaultId) || fetchedById.get(defaultId));
+                }
+                fetched.forEach(item => {
+                    pushOption(curatedById.get(item.id) || item);
+                });
+            } else {
+                curated.forEach(pushOption);
+                fetched.forEach(item => {
+                    pushOption(curatedById.get(item.id) || item);
+                });
+            }
+            return merged;
+        }
+
+        syncModelSelectFromInput(modelValue = '') {
+            const select = this.$('[data-role="model-select"]');
+            if (!select) return;
+            const target = normalizeText(modelValue);
+            const hasOption = Array.from(select.options).some(opt => opt.value !== '__custom__' && opt.value === target);
+            select.value = hasOption ? target : '__custom__';
+        }
+
+        updateModelOptions(settingsOverride = null) {
+            const select = this.$('[data-role="model-select"]');
+            if (!select) return;
+            const settings = settingsOverride || this.settingsStore.load();
+            const options = this.getAvailableModelOptions(settings);
+            const modelInput = this.$('[data-setting="aiModel"]');
+            const currentModel = normalizeText(modelInput?.value ?? settings.aiModel ?? '');
+
+            select.textContent = '';
+            options.forEach(item => {
+                const optionEl = document.createElement('option');
+                optionEl.value = item.id;
+                optionEl.textContent = item.label;
+                select.appendChild(optionEl);
+            });
+
+            const customOption = document.createElement('option');
+            customOption.value = '__custom__';
+            customOption.textContent = options.length
+                ? '自定义填写（在下方输入框手填）…'
+                : '手动填写（或点右侧“拉取列表”）…';
+            select.appendChild(customOption);
+
+            this.syncModelSelectFromInput(currentModel);
+        }
+
         markPresetCustomForManualEdit(key) {
-            if (!['aiApiBase', 'aiModel', 'aiApiProtocol'].includes(key)) return;
+            if (!['aiApiBase', 'aiApiProtocol'].includes(key)) return;
             const settings = this.settingsStore.load();
             if ((settings.aiProviderPreset || 'custom') === 'custom') return;
             settings.aiProviderPreset = 'custom';
@@ -4805,8 +5639,18 @@ ${optionsText}`;
                     }
                     this.markPresetCustomForManualEdit(key);
                     this.updateProviderNote();
+                    if (key === 'aiApiBase' || key === 'aiApiProtocol') {
+                        this.updateModelOptions();
+                    } else if (key === 'aiModel') {
+                        this.syncModelSelectFromInput(input.value);
+                    }
                     this.handlers.settings?.(settings);
                 });
+                if (input.dataset.setting === 'aiModel') {
+                    input.addEventListener('input', () => {
+                        this.syncModelSelectFromInput(input.value);
+                    });
+                }
                 // 文本输入也监听 blur，确保值保存
                 if (input.type === 'text' || input.type === 'password' || input.type === 'number') {
                     input.addEventListener('blur', () => {
@@ -4819,9 +5663,33 @@ ${optionsText}`;
                         }
                         this.settingsStore.save(settings);
                         this.markPresetCustomForManualEdit(key);
+                        if (key === 'aiApiBase' || key === 'aiApiProtocol') {
+                            this.updateModelOptions();
+                        } else if (key === 'aiModel') {
+                            this.syncModelSelectFromInput(input.value);
+                        }
                     });
                 }
             });
+            const modelSelect = this.$('[data-role="model-select"]');
+            if (modelSelect) {
+                modelSelect.addEventListener('change', () => {
+                    const selected = modelSelect.value;
+                    const modelInput = this.$('[data-setting="aiModel"]');
+                    if (selected === '__custom__') {
+                        if (modelInput) {
+                            modelInput.focus();
+                            modelInput.select?.();
+                        }
+                        return;
+                    }
+                    if (modelInput) modelInput.value = selected;
+                    const settings = this.settingsStore.load();
+                    settings.aiModel = selected;
+                    this.settingsStore.save(settings);
+                    this.handlers.settings?.(settings);
+                });
+            }
             this.bindStudyControls();
         }
 
@@ -4968,6 +5836,7 @@ ${optionsText}`;
                 }
             });
             this.updateProviderNote();
+            this.updateModelOptions(settings);
             this.applyStudySettings();
         }
 
@@ -5730,6 +6599,17 @@ ${optionsText}`;
         }
     }
 
+    async function handleFetchModels() {
+        ui.setAiStatus('正在从当前接口拉取模型列表…', 'active');
+        try {
+            const result = await aiClient.fetchAvailableModels();
+            ui.updateModelOptions();
+            ui.setAiStatus(`已拉取 ${result.models.length} 个模型，可在上方下拉框选择`, 'success');
+        } catch (error) {
+            ui.setAiStatus(`${error.message || '拉取模型列表失败'}，请直接在下方手动填写模型名`, 'error');
+        }
+    }
+
     async function handleTestAi() {
         ui.setAiStatus('正在测试 AI 连接…', 'active');
         try {
@@ -5766,6 +6646,7 @@ ${optionsText}`;
         ui.on('ai-fill', () => handleAiFill());
         ui.on('fill-collected', () => handleFillCollected());
         ui.on('stop-fill', () => autoFiller.stop());
+        ui.on('fetch-models', () => handleFetchModels());
         ui.on('test-ai', () => handleTestAi());
         ui.on('test-vision', () => handleTestVision());
         ui.on('settings', () => ui.refresh());
@@ -5851,7 +6732,7 @@ ${optionsText}`;
     const MODULE = Object.freeze({
         id: 'cx-study-autoplayer',
         name: '学习通超级工具·自动刷课',
-        version: '1.5.10-image-ai-tw',
+        version: '1.6.0',
         settingsKey: 'CX_STUDY_AUTOPLAYER_SETTINGS',
     });
 

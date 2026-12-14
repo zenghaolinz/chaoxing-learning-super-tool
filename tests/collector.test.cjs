@@ -122,7 +122,7 @@ test('hidden letters remain independent at every position, including multi-selec
         }
     }
     const question = parseHTML(page(1, { correct: 'A', values: ['<img src="/image.png">', '文字选项'] })).document.querySelector('.questionLi');
-    assert.deepEqual(Array.from(adapter.extractOptions(question)), ['A.', 'B. 文字选项']);
+    assert.deepEqual(Array.from(adapter.extractOptions(question)), ['A. [图片]', 'B. 文字选项']);
     const item = adapter.parseBatchPage(page(1, { values: ['<img src="/image.png">', '文字选项'] }), 1, baseUrl);
     assert.equal(item.images[0], 'https://mooc1.chaoxing.com/image.png');
 });
