@@ -20,18 +20,18 @@
 | 服务商 | API 地址 | 接口类型 | 模型示例 | 图片建议 |
 |---|---|---|---|---|
 | Agnes AI | `https://apihub.agnes-ai.com/v1` | OpenAI 兼容 | `agnes-2.0-flash` | Base64 |
-| DeepSeek 官方 | `https://api.deepseek.com` | OpenAI 兼容 | `deepseek-v4-flash` | OCR |
-| 阿里百炼/千问 VL | `https://dashscope.aliyuncs.com/compatible-mode/v1` | OpenAI 兼容 | `qwen3-vl-plus` | Base64 |
-| 阿里百炼业务空间 | `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` | OpenAI 兼容 | `qwen3-vl-plus` | Base64 |
-| 火山方舟 | `https://ark.cn-beijing.volces.com/api/v3` | OpenAI 兼容 | `ep-你的接入点ID` | Base64 |
-| 腾讯混元 | `https://api.hunyuan.cloud.tencent.com/v1` | OpenAI 兼容 | `hunyuan-vision` | Base64 |
+| DeepSeek 官方 | `https://api.deepseek.com` | OpenAI 兼容 | `deepseek-v4-flash` / `deepseek-v4-pro` | OCR |
+| 阿里百炼/千问 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | OpenAI 兼容 | `qwen4-max` / `qwen3.7-plus` | Base64 |
+| 阿里百炼业务空间 | `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` | OpenAI 兼容 | `qwen4-max` | Base64 |
+| 火山方舟 | `https://ark.cn-beijing.volces.com/api/v3` | OpenAI 兼容 | `ep-你的接入点ID` / `doubao-seed-2.1-pro` | Base64 |
+| 腾讯混元 | `https://api.hunyuan.cloud.tencent.com/v1` | OpenAI 兼容 | `hy4-flash` | Base64 |
 | 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | OpenAI 兼容 | `glm-5v-turbo` | Base64 |
-| Kimi 中国区 | `https://api.moonshot.cn/v1` | OpenAI 兼容 | `moonshot-v1-8k` | OCR；视觉模型需按控制台改模型名 |
-| Kimi Global | `https://api.moonshot.ai/v1` | OpenAI 兼容 | `moonshot-v1-8k` | OCR；视觉模型需按控制台改模型名 |
-| MiniMax | `https://api.minimax.io/v1` | OpenAI 兼容 | `MiniMax-M3` | Base64 |
-| OpenAI | `https://api.openai.com/v1` | OpenAI 兼容 | `gpt-4.1-mini` | Base64 |
-| Claude 官方 | `https://api.anthropic.com/v1` | Anthropic Claude /messages | `claude-sonnet-4-5` | Base64 |
-| OpenRouter | `https://openrouter.ai/api/v1` | OpenAI 兼容 | `openai/gpt-4.1-mini` | Base64 |
+| Kimi 中国区 | `https://api.moonshot.cn/v1` | OpenAI 兼容 | `kimi-k3.1-pro` | Base64 |
+| Kimi Global | `https://api.moonshot.ai/v1` | OpenAI 兼容 | `kimi-k3.1-pro` | Base64 |
+| MiniMax | `https://api.minimax.io/v1` | OpenAI 兼容 | `MiniMax-M4` | Base64 |
+| OpenAI | `https://api.openai.com/v1` | OpenAI 兼容 | `gpt-6.1-terra` | Base64 |
+| Claude 官方 | `https://api.anthropic.com/v1` | Anthropic Claude /messages | `claude-sonnet-5-5` | Base64 |
+| OpenRouter | `https://openrouter.ai/api/v1` | OpenAI 兼容 | `openai/gpt-6.1-terra` | Base64 |
 | 本地 PolyStrata | `http://127.0.0.1:18085/v1` | OpenAI 兼容 | `qwen4-35b-a3b-ud-q4_k_xl` | Base64（可留空 API Key） |
 | Magpie · PolyStrata | `http://127.0.0.1:3425/v1` | OpenAI 兼容 | `polystrata/qwen4-35b-a3b-ud-q4_k_xl` | Base64（默认 Key `magpie`） |
 | Magpie · WorkBuddy | `http://127.0.0.1:3425/v1` | OpenAI 兼容 | `workbuddy/deepseek-v4.1-flash` | Base64（默认 Key `magpie`） |

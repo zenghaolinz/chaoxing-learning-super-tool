@@ -14,6 +14,8 @@
 - 手动修改或切换模型名（`aiModel`）不再把当前服务商预设重置为 `custom`，仅修改 `aiApiBase` 或 `aiApiProtocol` 时回到自定义预设。
 - 优化题干容器、选项字母与 AI 回填匹配：支持 `.num_option_dx`、`.answerBg`、`.Zy_ulTop > li` 等选择器，纯图片选项标注为 `[图片]`，补充 `resolveIntendedChoiceTargets`、`fillQuestionAsync` 异步渲染兜底与 `resolveChoiceResult` 选项正文匹配。
 - `@connect` 元数据补充 `127.0.0.1` 与 `localhost`，脚本、`APP.version` 与自动刷课模块版本统一更新为 `1.6.0`。
+- 云端服务商预设模型更新到当前一代：OpenAI `gpt-6.1-terra` / `gpt-6.2-sol` / `gpt-6.2-astra` / `gpt-6.3-astra` / `gpt-6-luna`，Claude `claude-sonnet-5-5` / `claude-opus-5-5` / `claude-haiku-5-5` / `claude-fable-5-2`，千问 `qwen4-max` / `qwen3.7-plus` / `qwen3.8-flash`，豆包 `doubao-seed-2.1-*`，混元 `hy4-flash` / `hy3`，智谱 `glm-5v-turbo` / `glm-5.3-flash` / `glm-5.2`，Kimi `kimi-k3.1-pro` / `kimi-k3`，MiniMax `MiniMax-M4` / `MiniMax-M3.1-Flash`，OpenRouter 同步新 slug；移除已退役的 `deepseek-chat` / `deepseek-reasoner`、`gpt-4.1` / `o3` 等旧候选。
+- OpenAI 官方 GPT-5 及以后的推理模型自动改用 `max_completion_tokens` 并去掉 `temperature`；Kimi K3 沿用 `temperature=1`，识图与思考模型判断补充 GPT-6、Kimi K3、Hy4、Gemini 等新命名。
 
 ## 1.5.10-image-ai-tw - 2026-11-05
 

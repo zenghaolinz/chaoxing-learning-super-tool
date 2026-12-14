@@ -117,6 +117,29 @@ test('local endpoint resolution allows empty API key and applies reasoning_effor
     assert.throws(() => remoteNoKeyClient.resolveProviderSettings(), /未配置 AI API Key/);
 });
 
+test('OpenAI reasoning models use max_completion_tokens without temperature; legacy model ids are gone', () => {
+    const { AIClient, getAiProviderPreset, normalizeModelOption } = createHarness();
+    const client = new AIClient({ load: () => ({}) });
+    const provider = { model: 'gpt-6.1-terra', apiBase: 'https://api.openai.com/v1', url: 'https://api.openai.com/v1/chat/completions' };
+    const payload = { model: 'gpt-6.1-terra', messages: [], temperature: 0.1, max_tokens: 2048 };
+    assert.equal(client.applyOpenAiReasoningModelCompat(payload, provider), true);
+    assert.equal(payload.max_tokens, undefined);
+    assert.equal(payload.temperature, undefined);
+    assert.equal(payload.max_completion_tokens, 2048);
+
+    const other = { model: 'gpt-6.1-terra', messages: [], temperature: 0.1, max_tokens: 2048 };
+    assert.equal(client.applyOpenAiReasoningModelCompat(other, { model: 'openai/gpt-6.1-terra', apiBase: 'https://openrouter.ai/api/v1' }), false);
+    assert.equal(other.max_tokens, 2048);
+
+    assert.equal(getAiProviderPreset('openai').model, 'gpt-6.1-terra');
+    assert.equal(getAiProviderPreset('anthropic-claude').model, 'claude-sonnet-5-5');
+    const allIds = ['openai', 'anthropic-claude', 'deepseek-official', 'openrouter']
+        .flatMap(id => getAiProviderPreset(id).models.map(item => normalizeModelOption(item).id));
+    for (const legacy of ['gpt-4.1-mini', 'gpt-4o', 'o3', 'claude-sonnet-4-5', 'deepseek-chat', 'deepseek-reasoner']) {
+        assert.equal(allIds.includes(legacy), false, `${legacy} should no longer be offered`);
+    }
+});
+
 test('fetchAvailableModels queries /models and AppUI keeps dropdown and manual model input synced', async () => {
     const requests = [];
     const { AIClient, AppUI, getCachedFetchedModels, normalizeModelCacheKey } = createHarness({

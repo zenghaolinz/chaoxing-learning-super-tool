@@ -175,32 +175,31 @@
         },
         {
             id: 'deepseek-official',
-            name: 'DeepSeek 官方 · V4 Flash（文字）',
+            name: 'DeepSeek 官方 · V4 Flash',
             protocol: 'openai',
             apiBase: 'https://api.deepseek.com',
             model: 'deepseek-v4-flash',
             models: [
-                { id: 'deepseek-v4-flash', label: 'deepseek-v4-flash（推荐）' },
-                { id: 'deepseek-v4-pro', label: 'deepseek-v4-pro（强推理）' },
-                { id: 'deepseek-chat', label: 'deepseek-chat' },
-                { id: 'deepseek-reasoner', label: 'deepseek-reasoner' },
+                { id: 'deepseek-v4-flash', label: 'deepseek-v4-flash（推荐 · 支持思考开关）' },
+                { id: 'deepseek-flash', label: 'deepseek-flash（V4.1 Flash 别名）' },
+                { id: 'deepseek-v4-pro', label: 'deepseek-v4-pro（旗舰强推理）' },
             ],
             imageQuestionMode: 'ocr',
             imageSendMode: 'auto',
-            note: '官方 DeepSeek 当前按文字模型处理；图片题建议 OCR 或换视觉模型。',
+            note: 'DeepSeek 官方：deepseek-chat / deepseek-reasoner 已退役（旧配置会自动映射到 V4）；图片题默认 OCR，如账号已开通 Flash 视觉输入可改为“自动”。'
         },
         {
             id: 'aliyun-bailian-qwen-vl',
-            name: '阿里百炼/千问 · Qwen3-VL',
+            name: '阿里百炼/千问 · Qwen4 Max（多模态）',
             protocol: 'openai',
             apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-            model: 'qwen3-vl-plus',
+            model: 'qwen4-max',
             models: [
-                { id: 'qwen3-vl-plus', label: 'qwen3-vl-plus（推荐识图）' },
-                { id: 'qwen3-vl-flash', label: 'qwen3-vl-flash（快速识图）' },
-                { id: 'qwen-vl-max', label: 'qwen-vl-max' },
-                { id: 'qwen-vl-plus', label: 'qwen-vl-plus' },
-                { id: 'qvq-max', label: 'qvq-max（视觉推理）' },
+                { id: 'qwen4-max', label: 'qwen4-max（旗舰 · 原生多模态识图）' },
+                { id: 'qwen4-35b-a3b', label: 'qwen4-35b-a3b（开源 MoE · 识图）' },
+                { id: 'qwen3.7-plus', label: 'qwen3.7-plus（均衡）' },
+                { id: 'qwen3.8-flash', label: 'qwen3.8-flash（快速低价）' },
+                { id: 'qwen3-vl-plus', label: 'qwen3-vl-plus（上一代识图，兼容）' },
             ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
@@ -208,16 +207,14 @@
         },
         {
             id: 'aliyun-bailian-qwen-text',
-            name: '阿里百炼/千问 · Qwen Plus（文字）',
+            name: '阿里百炼/千问 · Qwen3.7 Plus（文字）',
             protocol: 'openai',
             apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-            model: 'qwen-plus',
+            model: 'qwen3.7-plus',
             models: [
-                { id: 'qwen-plus', label: 'qwen-plus（推荐）' },
-                { id: 'qwen-turbo', label: 'qwen-turbo' },
-                { id: 'qwen-max', label: 'qwen-max' },
-                { id: 'qwen3-max', label: 'qwen3-max' },
-                { id: 'qwq-plus', label: 'qwq-plus（推理）' },
+                { id: 'qwen3.7-plus', label: 'qwen3.7-plus（推荐 · 均衡）' },
+                { id: 'qwen3.8-flash', label: 'qwen3.8-flash（快速低价）' },
+                { id: 'qwen4-max', label: 'qwen4-max（旗舰）' },
             ],
             imageQuestionMode: 'ocr',
             imageSendMode: 'auto',
@@ -231,10 +228,10 @@
             model: 'ep-替换为你的接入点ID',
             models: [
                 { id: 'ep-替换为你的接入点ID', label: 'ep-替换为你的接入点ID（按接入点填写）' },
-                { id: 'doubao-seed-1-6-vision', label: 'doubao-seed-1-6-vision（识图）' },
-                { id: 'doubao-seed-1-6', label: 'doubao-seed-1-6' },
-                { id: 'doubao-1-5-vision-pro-32k', label: 'doubao-1-5-vision-pro-32k（识图）' },
-                { id: 'doubao-1-5-thinking-pro', label: 'doubao-1-5-thinking-pro（思考）' },
+                { id: 'doubao-seed-2.1-pro', label: 'doubao-seed-2.1-pro（旗舰）' },
+                { id: 'doubao-seed-2.1-turbo', label: 'doubao-seed-2.1-turbo（均衡）' },
+                { id: 'doubao-seed-2-0-pro', label: 'doubao-seed-2-0-pro' },
+                { id: 'doubao-seed-2-0-lite', label: 'doubao-seed-2-0-lite（轻量）' },
             ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
@@ -242,19 +239,18 @@
         },
         {
             id: 'tencent-hunyuan-vision',
-            name: '腾讯混元 · hunyuan-vision',
+            name: '腾讯混元 · Hy4 Flash（识图）',
             protocol: 'openai',
             apiBase: 'https://api.hunyuan.cloud.tencent.com/v1',
-            model: 'hunyuan-vision',
+            model: 'hy4-flash',
             models: [
-                { id: 'hunyuan-vision', label: 'hunyuan-vision（识图）' },
-                { id: 'hunyuan-turbos-vision', label: 'hunyuan-turbos-vision（识图）' },
-                { id: 'hunyuan-turbo', label: 'hunyuan-turbo' },
-                { id: 'hunyuan-lite', label: 'hunyuan-lite' },
+                { id: 'hy4-flash', label: 'hy4-flash（推荐 · 多模态识图）' },
+                { id: 'hy3', label: 'hy3（文本/推理）' },
+                { id: 'hunyuan-vision', label: 'hunyuan-vision（上一代识图，兼容）' },
             ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
-            note: '混元 OpenAI 兼容接口支持 /v1/chat/completions；hunyuan-vision 用于图生文/识图。',
+            note: '混元 OpenAI 兼容接口支持 /v1/chat/completions；hy4-flash 支持图片理解，模型名以 TokenHub / 控制台为准。'
         },
         {
             id: 'zhipu-glm-vision',
@@ -264,63 +260,56 @@
             model: 'glm-5v-turbo',
             models: [
                 { id: 'glm-5v-turbo', label: 'glm-5v-turbo（推荐识图）' },
-                { id: 'glm-4.5v', label: 'glm-4.5v（识图）' },
-                { id: 'glm-4v-plus', label: 'glm-4v-plus（识图）' },
-                { id: 'glm-4v-flash', label: 'glm-4v-flash（快速识图）' },
-                { id: 'glm-4.5', label: 'glm-4.5（文本/思考）' },
-                { id: 'glm-4.5-air', label: 'glm-4.5-air' },
+                { id: 'glm-5.3-flash', label: 'glm-5.3-flash（快速多模态）' },
+                { id: 'glm-5.2', label: 'glm-5.2（旗舰文本/思考）' },
+                { id: 'glm-5-turbo', label: 'glm-5-turbo（Agent 优化）' },
+                { id: 'glm-4.5v', label: 'glm-4.5v（上一代识图，兼容）' },
             ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
-            note: '若账号未开通 glm-5v-turbo，可换成控制台可用的 glm-4v/GLM-4.5V 等视觉模型。',
+            note: '智谱 GLM-5 系列；glm-5v-turbo / glm-5.3-flash 可识图，glm-5.2 为文本旗舰（图片题建议 OCR）。',
         },
         {
             id: 'kimi-cn',
             name: 'Kimi/Moonshot 中国区',
             protocol: 'openai',
             apiBase: 'https://api.moonshot.cn/v1',
-            model: 'moonshot-v1-8k',
+            model: 'kimi-k3.1-pro',
             models: [
-                { id: 'moonshot-v1-8k', label: 'moonshot-v1-8k' },
-                { id: 'moonshot-v1-32k', label: 'moonshot-v1-32k' },
-                { id: 'moonshot-v1-128k', label: 'moonshot-v1-128k' },
-                { id: 'kimi-k2-0905-preview', label: 'kimi-k2-0905-preview' },
-                { id: 'kimi-k2-thinking', label: 'kimi-k2-thinking（思考）' },
-                { id: 'moonshot-v1-8k-vision-preview', label: 'moonshot-v1-8k-vision-preview（识图）' },
+                { id: 'kimi-k3.1-pro', label: 'kimi-k3.1-pro（旗舰 · 识图）' },
+                { id: 'kimi-k3.1-pro-highspeed', label: 'kimi-k3.1-pro-highspeed（高速版）' },
+                { id: 'kimi-k3', label: 'kimi-k3（上一代旗舰）' },
             ],
-            imageQuestionMode: 'ocr',
-            imageSendMode: 'auto',
-            note: 'moonshot-v1 系列偏文本；若使用 Kimi 多模态模型，请把模型名改成控制台已开通的视觉模型。',
+            imageQuestionMode: 'auto',
+            imageSendMode: 'base64',
+            note: 'Kimi K3 系列原生支持图文输入；若账号未开通，可在下方手动填写控制台可用模型名。',
         },
         {
             id: 'kimi-global',
             name: 'Kimi/Moonshot Global',
             protocol: 'openai',
             apiBase: 'https://api.moonshot.ai/v1',
-            model: 'moonshot-v1-8k',
+            model: 'kimi-k3.1-pro',
             models: [
-                { id: 'moonshot-v1-8k', label: 'moonshot-v1-8k' },
-                { id: 'moonshot-v1-32k', label: 'moonshot-v1-32k' },
-                { id: 'moonshot-v1-128k', label: 'moonshot-v1-128k' },
-                { id: 'kimi-k2-0905-preview', label: 'kimi-k2-0905-preview' },
-                { id: 'kimi-k2-thinking', label: 'kimi-k2-thinking（思考）' },
-                { id: 'moonshot-v1-8k-vision-preview', label: 'moonshot-v1-8k-vision-preview（识图）' },
+                { id: 'kimi-k3.1-pro', label: 'kimi-k3.1-pro（旗舰 · 识图）' },
+                { id: 'kimi-k3.1-pro-highspeed', label: 'kimi-k3.1-pro-highspeed（高速版）' },
+                { id: 'kimi-k3', label: 'kimi-k3（上一代旗舰）' },
             ],
-            imageQuestionMode: 'ocr',
-            imageSendMode: 'auto',
-            note: '海外 Kimi Open Platform；图片题默认 OCR，视觉模型需按控制台模型名修改。',
+            imageQuestionMode: 'auto',
+            imageSendMode: 'base64',
+            note: '海外 Kimi Open Platform；K3 系列原生支持图文输入，模型名以控制台为准。',
         },
         {
             id: 'minimax',
-            name: 'MiniMax · MiniMax-M3',
+            name: 'MiniMax · MiniMax-M4',
             protocol: 'openai',
             apiBase: 'https://api.minimax.io/v1',
-            model: 'MiniMax-M3',
+            model: 'MiniMax-M4',
             models: [
-                { id: 'MiniMax-M3', label: 'MiniMax-M3（推荐）' },
-                { id: 'MiniMax-M2.5', label: 'MiniMax-M2.5' },
-                { id: 'MiniMax-M2.1', label: 'MiniMax-M2.1' },
-                { id: 'MiniMax-Text-01', label: 'MiniMax-Text-01' },
+                { id: 'MiniMax-M4', label: 'MiniMax-M4（旗舰 · 多模态）' },
+                { id: 'MiniMax-M4-Highspeed', label: 'MiniMax-M4-Highspeed（高速版）' },
+                { id: 'MiniMax-M3.1-Flash', label: 'MiniMax-M3.1-Flash（性价比）' },
+                { id: 'MiniMax-M3', label: 'MiniMax-M3' },
             ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
@@ -328,53 +317,53 @@
         },
         {
             id: 'openai',
-            name: 'OpenAI · GPT-4.1 mini',
+            name: 'OpenAI · GPT-6.1 Terra',
             protocol: 'openai',
             apiBase: 'https://api.openai.com/v1',
-            model: 'gpt-4.1-mini',
+            model: 'gpt-6.1-terra',
             models: [
-                { id: 'gpt-4.1-mini', label: 'gpt-4.1-mini（推荐识图）' },
-                { id: 'gpt-4.1', label: 'gpt-4.1（识图）' },
-                { id: 'gpt-4.1-nano', label: 'gpt-4.1-nano（快速）' },
-                { id: 'gpt-4o', label: 'gpt-4o（识图）' },
-                { id: 'gpt-4o-mini', label: 'gpt-4o-mini（识图）' },
-                { id: 'o4-mini', label: 'o4-mini（推理）' },
-                { id: 'o3', label: 'o3（强推理）' },
+                { id: 'gpt-6.1-terra', label: 'gpt-6.1-terra（推荐 · 视觉推理性价比）' },
+                { id: 'gpt-6.2-sol', label: 'gpt-6.2-sol（均衡主力）' },
+                { id: 'gpt-6.2-astra', label: 'gpt-6.2-astra（深度推理）' },
+                { id: 'gpt-6.3-astra', label: 'gpt-6.3-astra（最新旗舰）' },
+                { id: 'gpt-6-luna', label: 'gpt-6-luna（低价快速）' },
             ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
-            note: 'OpenAI 视觉输入支持图片 URL 与 Base64 data URL；Base64 对登录态图片更稳。',
+            note: 'OpenAI GPT-6 系列（gpt-5 / o3 已下线）；推理模型会自动改用 max_completion_tokens 并去掉 temperature。Base64 对登录态图片更稳。',
         },
         {
             id: 'anthropic-claude',
-            name: 'Claude 官方 · Sonnet 4.5/4.6',
+            name: 'Claude 官方 · Sonnet 5.5',
             protocol: 'anthropic',
             apiBase: 'https://api.anthropic.com/v1',
-            model: 'claude-sonnet-4-5',
+            model: 'claude-sonnet-5-5',
             models: [
-                { id: 'claude-sonnet-4-5', label: 'claude-sonnet-4-5（推荐识图）' },
-                { id: 'claude-sonnet-4-6', label: 'claude-sonnet-4-6（识图）' },
-                { id: 'claude-opus-4-6', label: 'claude-opus-4-6（强力）' },
-                { id: 'claude-haiku-4-5', label: 'claude-haiku-4-5（快速）' },
+                { id: 'claude-sonnet-5-5', label: 'claude-sonnet-5-5（推荐 · 识图）' },
+                { id: 'claude-opus-5-5', label: 'claude-opus-5-5（旗舰）' },
+                { id: 'claude-haiku-5-5', label: 'claude-haiku-5-5（快速低价）' },
+                { id: 'claude-fable-5-2', label: 'claude-fable-5-2（深度推理）' },
             ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
-            note: 'Claude 官方不是 /chat/completions；本脚本会用 Anthropic Messages 协议调用。模型名可按控制台改为 claude-sonnet-4-6 等。',
+            note: 'Claude 官方不是 /chat/completions；本脚本会用 Anthropic Messages 协议调用。也可点“拉取列表”读取账号可用模型。',
         },
         {
             id: 'openrouter',
             name: 'OpenRouter 聚合 · 自选模型',
             protocol: 'openai',
             apiBase: 'https://openrouter.ai/api/v1',
-            model: 'openai/gpt-4.1-mini',
+            model: 'openai/gpt-6.1-terra',
             models: [
-                { id: 'openai/gpt-4.1-mini', label: 'openai/gpt-4.1-mini（识图）' },
-                { id: 'openai/gpt-4o', label: 'openai/gpt-4o（识图）' },
-                { id: 'anthropic/claude-sonnet-4.5', label: 'anthropic/claude-sonnet-4.5（识图）' },
-                { id: 'google/gemini-2.5-flash', label: 'google/gemini-2.5-flash（识图）' },
-                { id: 'google/gemini-2.5-pro', label: 'google/gemini-2.5-pro（识图）' },
-                { id: 'deepseek/deepseek-chat-v3-0324', label: 'deepseek/deepseek-chat-v3-0324' },
-                { id: 'qwen/qwen3-vl-8b-instruct', label: 'qwen/qwen3-vl-8b-instruct（识图）' },
+                { id: 'openai/gpt-6.1-terra', label: 'openai/gpt-6.1-terra（识图）' },
+                { id: 'openai/gpt-6.2-astra', label: 'openai/gpt-6.2-astra（深度推理）' },
+                { id: 'openai/gpt-6-luna', label: 'openai/gpt-6-luna（低价）' },
+                { id: 'anthropic/claude-opus-5.5', label: 'anthropic/claude-opus-5.5（识图）' },
+                { id: 'anthropic/claude-fable-5.2', label: 'anthropic/claude-fable-5.2' },
+                { id: 'google/gemini-4-argon', label: 'google/gemini-4-argon（识图）' },
+                { id: 'moonshotai/kimi-k3.1-pro', label: 'moonshotai/kimi-k3.1-pro' },
+                { id: 'minimax/minimax-m3', label: 'minimax/minimax-m3' },
+                { id: 'z-ai/glm-5v-turbo', label: 'z-ai/glm-5v-turbo（识图）' },
             ],
             imageQuestionMode: 'auto',
             imageSendMode: 'base64',
@@ -3435,7 +3424,7 @@
             const url = normalizeText(provider?.url).toLowerCase();
             if (provider?.isOfficialDeepSeek) return false;
             if (this.isAgnesProvider(provider)) return true;
-            if (/vision|vl|qwen\d*(?:\.\d+)?-vl|qwen.*vl|qwen3\.6|qwen3\.8|qwen4|inkling|minicpm-?v|ornith|gemma\s*4|tiel|gpt-4o|gpt-4\.1|gpt-5|gemini|claude|pixtral|llava|glm-[45]v|glm-.*v|hunyuan-vision|doubao|seed|minimax/i.test(model)) return true;
+            if (/vision|vl|qwen\d*(?:\.\d+)?-vl|qwen.*vl|qwen3\.6|qwen3\.8|qwen4|inkling|minicpm-?v|ornith|gemma\s*4|tiel|gpt-4o|gpt-4\.1|gpt-[5-9]|gemini|claude|pixtral|llava|glm-[45]v|glm-.*v|glm-5\.3-flash|hunyuan-vision|hy4|kimi-k3|doubao|seed|minimax/i.test(model)) return true;
             if (/openai|azure|dashscope|bigmodel|siliconflow|volcengine|ark|googleapis|anthropic|moonshot|openrouter|minimax|hunyuan|agnes/i.test(url)) return true;
             return false;
         }
@@ -3816,8 +3805,24 @@ ${optionsText}`;
             const model = normalizeText(provider?.model || '').toLowerCase();
             const url = normalizeText(provider?.url || '').toLowerCase();
             // Kimi K2 系列部分接口严格要求 temperature=1。
-            if (/kimi-k2/i.test(model) || (/moonshot|kimi/i.test(url) && /k2/i.test(model))) return 1;
+            if (/kimi-k[2-9]/i.test(model) || (/moonshot|kimi/i.test(url) && /k[2-9]/i.test(model))) return 1;
             return 0.1;
+        }
+
+        isOpenAiReasoningModel(provider) {
+            const model = normalizeText(provider?.model || '').toLowerCase();
+            return /^(?:o\d|gpt-[5-9])/i.test(model) && /api\.openai\.com$/i.test(this.getProviderHost(provider));
+        }
+
+        // OpenAI 官方 GPT-5 及以后的推理模型（含 GPT-6 系列）不接受 max_tokens 和非默认 temperature。
+        applyOpenAiReasoningModelCompat(payload, provider) {
+            if (!this.isOpenAiReasoningModel(provider)) return false;
+            if (payload.max_tokens != null) {
+                payload.max_completion_tokens = payload.max_tokens;
+                delete payload.max_tokens;
+            }
+            delete payload.temperature;
+            return true;
         }
 
         getProviderHost(provider) {
@@ -3830,7 +3835,7 @@ ${optionsText}`;
 
         isLikelyReasoningModel(model = '') {
             const text = normalizeText(model).toLowerCase();
-            return /(^o\d|^o[1-9]|gpt-[5-9]|gpt-oss|reason|thinking|think|qwq|qvq|qwen3|qwen4|inkling|deepseek-r1|deepseek-v\d|kimi-k2|kimi-k3|glm-4\.5|glm-4\.7|glm-5|minimax-m[23]|doubao.*thinking|seed.*thinking)/i.test(text);
+            return /(^o\d|^o[1-9]|gpt-[5-9]|gpt-oss|reason|thinking|think|qwq|qvq|qwen3|qwen4|inkling|deepseek-r1|deepseek-v\d|deepseek-flash|kimi-k[2-9]|glm-4\.5|glm-4\.7|glm-5|minimax-m[2-9]|claude-(?:opus|sonnet|fable)-[4-9]|gemini-[3-9]|hy[3-9]|doubao.*thinking|seed.*thinking|doubao-seed-2)/i.test(text);
         }
 
         applyThinkingControlToPayload(payload, provider) {
@@ -3887,7 +3892,7 @@ ${optionsText}`;
             }
 
             // MiniMax OpenAI-compatible：M3 使用 thinking.type 控制，adaptive 等同打开。
-            if (/minimax/i.test(host) || /minimax-m[23]/i.test(model)) {
+            if (/minimax/i.test(host) || /minimax-m[2-9]/i.test(model)) {
                 add('thinking', { type: enabled ? 'adaptive' : 'disabled' });
                 if (enabled) bumpMaxTokens(4096);
                 return applied;
@@ -3908,7 +3913,7 @@ ${optionsText}`;
             }
 
             // OpenAI 官方 Chat Completions reasoning 模型：reasoning_effort 控制推理强度。
-            if (/api\.openai\.com$/i.test(host) && /^(?:o\d|o[1-9]|gpt-5|gpt-oss)/i.test(model)) {
+            if (/api\.openai\.com$/i.test(host) && /^(?:o\d|o[1-9]|gpt-[5-9]|gpt-oss)/i.test(model)) {
                 add('reasoning_effort', enabled ? 'medium' : 'low');
                 if (enabled) bumpMaxTokens(4096);
                 return applied;
@@ -4123,6 +4128,7 @@ ${optionsText}`;
                 temperature: this.getProviderTemperature(provider),
                 max_tokens: 2048,
             };
+            this.applyOpenAiReasoningModelCompat(payload, provider);
 
             const thinkingFields = this.applyThinkingControlToPayload(payload, provider);
             if (jsonMode) payload.response_format = { type: 'json_object' };
