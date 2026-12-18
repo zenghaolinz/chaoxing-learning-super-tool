@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "test": "node --test",
-    "check": "node --check chaoxing-learning-super-tool.user.js"
+    "check": "node --check chaoxing-learning-super-tool.user.js",
+    "playground": "node debug/serve_playground.mjs 18087"
   },
   "engines": {
     "node": ">=20.19.0"

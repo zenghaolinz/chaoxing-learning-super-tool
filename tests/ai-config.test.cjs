@@ -55,11 +55,11 @@ function createHarness({ gmHandler } = {}) {
     return context.exported;
 }
 
-test('version headers and module versions are aligned at 1.6.0', () => {
-    assert.match(source, /\/\/ @version\s+1\.6\.0/);
+test('version headers and module versions are aligned at 1.7.0', () => {
+    assert.match(source, /\/\/ @version\s+1\.7\.0\b/);
     const exported = createHarness();
-    assert.equal(exported.APP.version, '1.6.0');
-    assert.match(source, /id: 'cx-study-autoplayer'[\s\S]*?version: '1\.6\.0'/);
+    assert.equal(exported.APP.version, '1.7.0');
+    assert.match(source, /id: 'cx-study-autoplayer'[\s\S]*?version: '1\.7\.0'/);
 });
 
 test('local presets default to qwen4-35b-a3b-ud-q4_k_xl and all presets include valid model lists', () => {

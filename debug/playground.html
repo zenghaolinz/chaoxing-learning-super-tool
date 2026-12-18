@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>学习通超级工具 · RAG 本地调试台</title>
+  <style>
+    :root {
+      --bg: #f8fafc; --card: #ffffff; --border: #e2e8f0; --text: #0f172a;
+      --muted: #64748b; --primary: #2563eb; --ok: #047857; --warn: #b45309; --err: #b91c1c;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); font-size: 14px; }
+    header { background: var(--card); border-bottom: 1px solid var(--border); padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    header h1 { margin: 0; font-size: 17px; }
+    header .sub { color: var(--muted); font-size: 12px; }
+    main { max-width: 1220px; margin: 16px auto; padding: 0 16px 32px; display: grid; grid-template-columns: 360px 1fr; gap: 16px; }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+    .card h2 { margin: 0 0 10px; font-size: 14px; color: #334155; }
+    label { display: block; font-size: 12px; font-weight: 600; color: #334155; margin: 8px 0 4px; }
+    input[type="text"], input[type="password"], input[type="number"], select, textarea {
+      width: 100%; border: 1px solid #cbd5e1; border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; background: #fff;
+    }
+    textarea { resize: vertical; min-height: 76px; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .row > * { flex: 1; min-width: 0; }
+    .row .fit { flex: none; }
+    button { border: 1px solid #cbd5e1; background: #fff; color: var(--text); border-radius: 8px; padding: 7px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+    button:hover { background: #f1f5f9; }
+    button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    button.primary:hover { background: #1d4ed8; }
+    button.danger { color: var(--err); }
+    .check { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; margin: 6px 0; cursor: pointer; }
+    .check input { width: auto; }
+    .status { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
+    .status.ok { color: var(--ok); }
+    .status.warn { color: var(--warn); }
+    .status.err { color: var(--err); }
+    .banner { padding: 10px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; margin-bottom: 10px; border: 1px solid var(--border); background: #f1f5f9; }
+    .banner.ok { background: #ecfdf5; border-color: #a7f3d0; color: var(--ok); }
+    .banner.warn { background: #fffbeb; border-color: #fde68a; color: var(--warn); }
+    .hit { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: #f8fafc; }
+    .hit-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; font-weight: 600; color: var(--primary); margin-bottom: 4px; }
+    .hit-stem { font-weight: 600; margin-bottom: 4px; }
+    .hit-ans { color: var(--ok); font-size: 13px; margin-bottom: 3px; }
+    .hit-note { color: var(--muted); font-size: 12px; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 10px; overflow: auto; max-height: 360px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+    .chip { font-size: 11px; padding: 4px 8px; border-radius: 999px; border: 1px solid #cbd5e1; background: #f8fafc; cursor: pointer; }
+    .chip:hover { background: #e2e8f0; }
+  </style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>学习通超级工具 · RAG 本地调试台</h1>
+    <div class="sub">直接加载 chaoxing-learning-super-tool.user.js 内的真实 QuestionBankEngine（无需登录超星）</div>
+  </div>
+  <div class="status" id="engineStatus">正在加载引擎…</div>
+</header>
+
+<main>
+  <aside>
+    <div class="card">
+      <h2>1. 题库管理（.md）</h2>
+      <input type="file" id="fileInput" accept=".md,.markdown,.txt" multiple hidden>
+      <div class="row">
+        <button class="primary" id="btnUpload">上传 .md</button>
+        <button id="btnLoadSample">加载样本题库</button>
+        <button class="danger fit" id="btnClear">清空</button>
+      </div>
+      <div class="status" id="bankStats">未加载题库</div>
+      <div class="status" id="bankMsg"></div>
+    </div>
+
+    <div class="card">
+      <h2>2. 检索模式与参数</h2>
+      <label>模式</label>
+      <select id="ragMode">
+        <option value="hybrid">混合 RAG（BM25 + 可选 Embedding）</option>
+        <option value="lexical">纯本地检索（仅 BM25）</option>
+        <option value="prefix">全文前缀（Prefix Prompt）</option>
+      </select>
+      <div class="row">
+        <div>
+          <label>Top-K</label>
+          <input type="number" id="ragTopK" value="4" min="1" max="10">
+        </div>
+        <div>
+          <label>前缀上限字符</label>
+          <input type="number" id="ragPrefixMaxChars" value="24000" min="4000" max="120000" step="2000">
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="ragDirectFill" checked> 开启高置信原题直填（抗乱序）</label>
+      <label class="check"><input type="checkbox" id="ragIncludeAnalysis" checked> 参考上下文包含解析</label>
+    </div>
+
+    <div class="card">
+      <h2>3. Embedding 配置（可选 · Qwen）</h2>
+      <label class="check"><input type="checkbox" id="ragEmbedEnabled"> 启用 Embedding 语义检索</label>
+      <label>API 地址</label>
+      <input type="text" id="embedBase" value="http://127.0.0.1:18086/v1">
+      <label>API Key（本地可留空）</label>
+      <input type="password" id="embedKey" placeholder="百炼 sk-... 或留空">
+      <div class="row">
+        <div style="flex:2">
+          <label>模型</label>
+          <input type="text" id="embedModel" value="Qwen/Qwen3-Embedding-0.6B">
+        </div>
+        <div>
+          <label>维度</label>
+          <input type="number" id="embedDim" value="512" min="64" max="2048" step="64">
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button id="btnTestEmbed">测试连接</button>
+        <button class="primary" id="btnReindex">构建向量索引</button>
+      </div>
+      <div class="status" id="embedMsg">默认指向仓库内 embedding-server（127.0.0.1:18086）</div>
+    </div>
+
+    <div class="card">
+      <h2>4. 本地脚本试答（可选）</h2>
+      <label>Chat API 地址</label>
+      <input type="text" id="chatBase" value="http://127.0.0.1:18085/v1">
+      <label>模型名</label>
+      <input type="text" id="chatModel" value="qwen4-35b-a3b-ud-q4_k_xl">
+    </div>
+  </aside>
+
+  <section>
+    <div class="card">
+      <h2>查题与 Prompt 预览</h2>
+      <div class="row">
+        <div style="flex:1">
+          <label>题型</label>
+          <select id="qType">
+            <option value="">自动判断</option>
+            <option value="单选题">单选题</option>
+            <option value="多选题">多选题</option>
+            <option value="判断题">判断题</option>
+            <option value="填空题">填空题</option>
+            <option value="简答题">简答题</option>
+          </select>
+        </div>
+        <div style="flex:3">
+          <label>快捷测试用例</label>
+          <div class="chips" id="presetChips"></div>
+        </div>
+      </div>
+      <label>题干</label>
+      <textarea id="qStem" placeholder="粘贴一道考题题干…"></textarea>
+      <label>当前页面选项（每行一个，可故意打乱顺序测试抗乱序）</label>
+      <textarea id="qOpts" placeholder="A. 选项1&#10;B. 选项2&#10;C. 选项3&#10;D. 选项4"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button class="primary fit" id="btnSearch">运行检索</button>
+        <button class="fit" id="btnAskAi">发送到 PolyStrata 试答</button>
+        <div class="status" id="queryMeta" style="margin:0"></div>
+      </div>
+    </div>
+
+    <div id="decisionBanner" class="banner" style="display:none"></div>
+    <div id="aiReplyBox" class="card" style="display:none">
+      <h2>模型返回</h2>
+      <pre id="aiReplyText"></pre>
+    </div>
+
+    <div class="card">
+      <h2>命中结果（Top-K）</h2>
+      <div id="hitsContainer" class="status">尚未检索</div>
+    </div>
+
+    <div class="card">
+      <h2>最终注入 Prompt 预览 &amp; Token 估算</h2>
+      <div class="status" id="promptStats" style="margin-bottom:8px"></div>
+      <pre id="promptPreview">（运行检索后显示）</pre>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  let QuestionBankEngine = null;
+  let bank = null;
+  let lastPrompt = { system: '', user: '' };
+
+  const $ = id => document.getElementById(id);
+  const setStatus = (id, text, cls = '') => {
+    const el = $(id);
+    el.textContent = text;
+    el.className = 'status' + (cls ? ' ' + cls : '');
+  };
+
+  function getSettings() {
+    return {
+      ragEnabled: true,
+      ragMode: $('ragMode').value,
+      ragTopK: Number($('ragTopK').value) || 4,
+      ragDirectFill: $('ragDirectFill').checked,
+      ragIncludeAnalysis: $('ragIncludeAnalysis').checked,
+      ragPrefixMaxChars: Number($('ragPrefixMaxChars').value) || 24000,
+      ragEmbedEnabled: $('ragEmbedEnabled').checked,
+      ragEmbedApiBase: $('embedBase').value.trim(),
+      ragEmbedApiKey: $('embedKey').value.trim(),
+      ragEmbedModel: $('embedModel').value.trim(),
+      ragEmbedDimensions: Number($('embedDim').value) || 512,
+      ragEmbedBatchSize: 16,
+    };
+  }
+
+  function refreshStats() {
+    if (!bank) return;
+    const s = bank.getStats(getSettings());
+    if (!s.total) {
+      setStatus('bankStats', '未加载题库');
+      return;
+    }
+    setStatus(
+      'bankStats',
+      `已加载 ${s.files} 个文件 · ${s.questions} 题（有答案 ${s.answered}，官方已核 ${s.verified}，含解析 ${s.withAnalysis}）· 笔记 ${s.notes} 段 · 向量 ${s.indexed}/${s.total}`,
+      'ok'
+    );
+  }
+
+  function extractEngine(source) {
+    const appBlock = source.slice(source.indexOf('    const APP = Object.freeze('), source.indexOf('    const DEFAULT_SETTINGS ='));
+    const helperBlock = source.slice(source.indexOf('    const sleep ='), source.indexOf('    function isVisible('));
+    const ragBlock = source.slice(source.indexOf('    class QuestionBankEngine {'), source.indexOf('    class AIClient {'));
+    if (!ragBlock) throw new Error('未找到 QuestionBankEngine');
+    const fn = new Function(appBlock + helperBlock + ragBlock + '\nreturn QuestionBankEngine;');
+    return fn();
+  }
+
+  async function boot() {
+    try {
+      const res = await fetch('/chaoxing-learning-super-tool.user.js', { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const src = await res.text();
+      QuestionBankEngine = extractEngine(src);
+      bank = new QuestionBankEngine();
+      await bank.init();
+      setStatus('engineStatus', '引擎已就绪（直接源自 chaoxing-learning-super-tool.user.js）', 'ok');
+      refreshStats();
+    } catch (err) {
+      setStatus('engineStatus', '加载失败：请通过 node debug/serve_playground.mjs 启动后访问 http://127.0.0.1:18087（' + err.message + '）', 'err');
+    }
+  }
+
+  const PRESETS = [
+    {
+      label: '乱序原题（脂质体）',
+      type: '单选题',
+      stem: '将外源DNA导入动物细胞的过程中，通过形成无通透性的人工细胞膜结构，以保护其内部重组DNA分子免受核酸酶降解的方法是：（）',
+      opts: 'A. 脂质体导入法\nB. 原生质体转化法\nC. DEAE-葡聚糖转染法\nD. 磷酸钙转染法',
+    },
+    {
+      label: '1字陷阱（转导 vs 转染）',
+      type: '判断题',
+      stem: '将噬菌体DNA直接导入到大肠杆菌感受态细胞的过程叫做转导。( )',
+      opts: 'A. 对\nB. 错',
+    },
+    {
+      label: '符号陷阱（<1.8 RNA）',
+      type: '判断题',
+      stem: '测得质粒DNA的A260/A280 <1.8，则提示样品中有RNA污染。( )',
+      opts: 'A. 对\nB. 错',
+    },
+    {
+      label: '语义改写（磷脂囊泡）',
+      type: '单选题',
+      stem: '哪种方法利用磷脂双分子层小囊泡包裹外源核酸以防被降解并送入动物细胞？',
+      opts: 'A. 磷酸钙\nB. 脂质体导入法\nC. 电穿孔\nD. 显微注射',
+    },
+  ];
+  const chipBox = $('presetChips');
+  PRESETS.forEach(p => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip';
+    btn.textContent = p.label;
+    btn.onclick = () => {
+      $('qType').value = p.type;
+      $('qStem').value = p.stem;
+      $('qOpts').value = p.opts;
+    };
+    chipBox.appendChild(btn);
+  });
+
+  $('btnUpload').onclick = () => $('fileInput').click();
+  $('fileInput').onchange = async () => {
+    if (!bank) return;
+    const files = Array.from($('fileInput').files || []);
+    $('fileInput').value = '';
+    if (!files.length) return;
+    const entries = await Promise.all(files.map(async f => ({ name: f.name, text: await f.text() })));
+    const r = await bank.importFiles(entries);
+    setStatus('bankMsg', `导入成功：新增 ${r.added}，更新 ${r.updated}，去重跳过 ${r.skippedDup}`, 'ok');
+    refreshStats();
+  };
+
+  $('btnLoadSample').onclick = async () => {
+    if (!bank) return;
+    try {
+      const r = await fetch('/api/samples');
+      const { files } = await r.json();
+      const target = files.find(f => f.includes('试题汇总')) || files[0];
+      if (!target) throw new Error('samples/ 下无 .md 文件');
+      const text = await (await fetch('/samples/' + encodeURIComponent(target))).text();
+      const imp = await bank.importFiles([{ name: target, text }]);
+      setStatus('bankMsg', `已加载 ${target}：新增 ${imp.added}，更新 ${imp.updated}，跳过 ${imp.skippedDup}`, 'ok');
+      refreshStats();
+    } catch (err) {
+      setStatus('bankMsg', '加载样本失败：' + err.message, 'err');
+    }
+  };
+
+  $('btnClear').onclick = async () => {
+    if (!bank) return;
+    await bank.clear();
+    setStatus('bankMsg', '已清空题库与向量缓存');
+    refreshStats();
+  };
+
+  $('btnTestEmbed').onclick = async () => {
+    if (!bank) return;
+    setStatus('embedMsg', '正在测试…');
+    try {
+      const res = await bank.testEmbedding(getSettings());
+      setStatus('embedMsg', `连接成功：维度 ${res.dimensions}，耗时 ${res.elapsedMs} ms`, 'ok');
+    } catch (err) {
+      setStatus('embedMsg', '失败：' + err.message, 'err');
+    }
+  };
+
+  $('btnReindex').onclick = async () => {
+    if (!bank) return;
+    setStatus('embedMsg', '正在构建向量索引…');
+    const t0 = performance.now();
+    try {
+      const res = await bank.indexEmbeddings(getSettings(), {
+        onProgress: (d, t, c) => setStatus('embedMsg', `向量化中：${d}/${t}（复用缓存 ${c}）…`),
+      });
+      setStatus('embedMsg', `完成：新算 ${res.embedded}，复用 ${res.cached}，耗时 ${((performance.now() - t0) / 1000).toFixed(2)} s`, 'ok');
+      refreshStats();
+    } catch (err) {
+      setStatus('embedMsg', '失败：' + err.message, 'err');
+    }
+  };
+
+  $('btnSearch').onclick = async () => {
+    if (!bank) return;
+    const settings = getSettings();
+    const stem = $('qStem').value.trim();
+    if (!stem) return;
+    const opts = $('qOpts').value.split('\n').map(s => s.trim()).filter(Boolean);
+    const query = { type: $('qType').value, question: stem, options: opts };
+
+    const t0 = performance.now();
+    const res = await bank.search(query, settings.ragMode === 'prefix' ? { ...settings, ragMode: 'lexical' } : settings);
+    const elapsed = (performance.now() - t0).toFixed(1);
+    setStatus('queryMeta', `模式：${settings.ragMode}（实际 ${res.modeUsed}） · 耗时 ${elapsed} ms${res.degradedReason ? ' · ' + res.degradedReason : ''}`, res.degradedReason ? 'warn' : 'ok');
+
+    const banner = $('decisionBanner');
+    banner.style.display = 'block';
+    if (res.directResult) {
+      banner.className = 'banner ok';
+      const detail = res.directResult.selectedOptions?.length
+        ? `（已按选项正文对齐：${res.directResult.selectedOptions.map(o => o.letter + '. ' + o.content).join('；')}）`
+        : '';
+      banner.textContent = `✓ 高置信原题直填命中 -> 答案：${res.directResult.answer} ${detail}（零 AI 调用）`;
+    } else {
+      banner.className = 'banner warn';
+      const reason = res.hits[0]?.directRejectReason || '无完全一致原题 / 已关闭直填';
+      banner.textContent = `→ 未直填（${reason}），将把参考内容发送给 AI 独立核对`;
+    }
+
+    const box = $('hitsContainer');
+    box.textContent = '';
+    if (!res.hits.length) {
+      box.textContent = '无命中记录';
+    } else {
+      res.hits.forEach((h, i) => {
+        const div = document.createElement('div');
+        div.className = 'hit';
+        const head = document.createElement('div');
+        head.className = 'hit-head';
+        const left = document.createElement('span');
+        left.textContent = `#${i + 1} [${h.entry.type || '笔记'}]${h.entry.verified ? ' [官方已核]' : ''}${h.exact ? ' ★完全一致' : ''}`;
+        const right = document.createElement('span');
+        right.textContent = `BM25=${h.bm25.toFixed(2)} | 语义=${h.vectorScore === null ? '-' : h.vectorScore.toFixed(3)} | RRF=${h.rrfScore.toFixed(4)} | 编辑相似=${h.editSim.toFixed(2)} | 选项重合=${h.optionOverlap.toFixed(2)} | 安全阀=${h.safetyMatch ? 'PASS' : 'DIFF'}`;
+        head.append(left, right);
+        const st = document.createElement('div');
+        st.className = 'hit-stem';
+        st.textContent = h.entry.kind === 'note' ? h.entry.noteText : h.entry.question;
+        div.append(head, st);
+        if (h.entry.answerNormalized) {
+          const ans = document.createElement('div');
+          ans.className = 'hit-ans';
+          ans.textContent = `答案：${h.entry.answerRaw || h.entry.answerNormalized}`;
+          div.appendChild(ans);
+        }
+        if (h.entry.analysis) {
+          const note = document.createElement('div');
+          note.className = 'hit-note';
+          note.textContent = '解析：' + h.entry.analysis.slice(0, 220);
+          div.appendChild(note);
+        }
+        box.appendChild(div);
+      });
+    }
+
+    const baseSystem = '你是考试答题助手。只输出最终答案本身，不要解释，不要 Markdown，不要 JSON。';
+    let sys = baseSystem;
+    let ctx = '';
+    if (settings.ragMode === 'prefix') {
+      const pref = bank.buildPrefixContext(settings);
+      sys = baseSystem + '\n\n' + pref;
+    } else {
+      ctx = bank.formatRagContext(res.hits, settings);
+    }
+    const usr = `${ctx ? ctx + '\n\n' : ''}题目：${stem}\n\n选项：\n${opts.join('\n') || '（无选项）'}`;
+    lastPrompt = { system: sys, user: usr };
+    const totalChars = sys.length + usr.length;
+    const prefixLen = bank.buildPrefixContext(settings).length;
+    setStatus('promptStats', `本次 Prompt 总字符：${totalChars}（约 ${Math.ceil(totalChars * 0.65)} tokens） | 同题库 Prefix 模式前缀：${prefixLen} 字符（约 ${Math.ceil(prefixLen * 0.65)} tokens）`);
+    $('promptPreview').textContent = `=== SYSTEM (${sys.length} chars) ===\n${sys.slice(0, 2000)}${sys.length > 2000 ? '\n...(预览截断)' : ''}\n\n=== USER (${usr.length} chars) ===\n${usr}`;
+    $('aiReplyBox').style.display = 'none';
+  };
+
+  $('btnAskAi').onclick = async () => {
+    if (!lastPrompt.user) await $('btnSearch').onclick();
+    const base = $('chatBase').value.trim().replace(/\/+$/, '');
+    const model = $('chatModel').value.trim();
+    $('aiReplyBox').style.display = 'block';
+    $('aiReplyText').textContent = '正在请求 ' + model + '…';
+    const t0 = performance.now();
+    try {
+      const res = await fetch(base + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          max_tokens: 256,
+          reasoning_effort: 'none',
+          messages: [
+            { role: 'system', content: lastPrompt.system },
+            { role: 'user', content: lastPrompt.user },
+          ],
+        }),
+      });
+      const data = await res.json();
+      const content = data?.choices?.[0]?.message?.content ?? JSON.stringify(data, null, 2);
+      $('aiReplyText').textContent = `(${((performance.now() - t0) / 1000).toFixed(2)} s)\n${content}`;
+    } catch (err) {
+      $('aiReplyText').textContent = '请求失败：' + err.message;
+    }
+  };
+
+  ['ragEmbedEnabled', 'embedBase', 'embedModel', 'embedDim'].forEach(id => {
+    $(id).addEventListener('change', refreshStats);
+  });
+
+  boot();
+})();
+</script>
+</body>
+</html>

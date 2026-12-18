@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.7.0 - 2026-12-18
+
+### Added
+
+- **本地 `.md` 题库上传与合并去重（`QuestionBankEngine`）**：浮窗新增「本地题库（.md）与 RAG」卡片，支持多选上传本脚本导出的 `.md`（含多行题干/选项与多行加粗填空答案）、整理汇总版 `.md`（自动跳过 `## 说明`、识别 `【官方已核】` 与 `- **解析**`）及纯文本笔记（自动按段落切块供 RAG 检索）；重复题优先保留官方已核、有答案及解析更完整的条目。
+- **三种题库阅读模式**：默认 **混合 RAG**（`BM25 + 字符 2-gram` 与可选 Embedding 经 RRF 倒数排名融合；Embedding 不可用时自动平滑降级为纯 BM25）、**纯本地检索**（仅 BM25，零网络依赖）、**全文前缀（Prefix Prompt）**（固定拼在 `system` 消息前缀，便于本地引擎或云端 Prompt Cache 复用 KV Cache）。
+- **高置信原题直填与抗乱序安全阀**：仅完全一致原题（或选择题 100% 选项重合且无安全差异）才直填；否定词/极性词、数值与比较符、ASCII 术语、单字差异（如 `转染/转导`）、跨题型、含 `[图片]` 选项及含 `或` 多别名填空均拦截并安全转交 AI + Top-K 参考；选择题按答案选项文字内容对齐当前页面选项，无视乱序；直填命中时无需配置远端 API Key 即可离线作答。
+- **可选 Embedding 语义检索与内置本地服务**：支持本地 `Qwen/Qwen3-Embedding-0.6B`（查询自动附带 `Instruct:` 前缀与 MRL 维度裁剪）、阿里百炼 `text-embedding-v4`、OpenAI `text-embedding-3-small` 及自定义 `/v1/embeddings`；新增 `embedding-server/`（`server.py`、`pyproject.toml`、`start_qwen3_embedding.bat`，默认 CPU `float32` 零显存占用，监听 `127.0.0.1:18086`）。
+- **跨子域存储与调试工具**：题库文本存于 `GM_setValue`（跨 `mooc1` / `mooc2-ans` / `mobilelearn` 共享）并同步 `IndexedDB`；向量采用 Base64 `Float32Array`（≤ 4 MB 镜像 `GM_setValue`，超出仅存 `IndexedDB`）；`ragEmbedApiKey` 仅存入 `GM_setValue('CXAE_RAG_EMBED_API_KEY')`，不写入 `localStorage`。新增面板内「快速查题调试」、`debug/playground.html` 本地调试台（`npm run playground`）及 `tests/rag-bank.test.cjs` 回归测试。
+
+### Changed
+
+- 脚本元数据 `// @version`、`APP.version` 与 `StudyAutoPlayer` 模块版本统一更新为 `1.7.0`。
+- `README.md` 新增本地题库与本地 RAG（Embedding）环境搭建指南，`.gitignore` 新增 `.venv/`、`.cache/`、`.uv-cache/`、`__pycache__/`、`*.pyc`、`samples/`。
+
 ## 1.6.0 - 2026-12-14
 
 ### Added

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         学习通超级工具
 // @namespace    https://github.com/zenghaolinz/chaoxing-learning-super-tool
-// @version      1.6.0
+// @version      1.7.0
 // @description  学习通超级工具：题目采集/导出/AI答题/回填 + 视频自动播放、保活、自动下一节、章节测验 AI 作答，统一浮窗开关
 // @author       zenghaolinz
 // @license      MIT
@@ -44,13 +44,17 @@
     const APP = Object.freeze({
         id: 'cx-answer-exporter',
         name: '学习通超级工具',
-        version: '1.6.0',
+        version: '1.7.0',
         storageVersion: 1,
         sessionPrefix: 'CXAE_SESSION_',
         settingsKey: 'CXAE_SETTINGS',
         aiTaskPrefix: 'CXAE_AI_TASK_',
         visionCacheKey: 'CXAE_VISION_CAPABILITY_CACHE',
         modelCacheKey: 'CXAE_FETCHED_MODELS_CACHE',
+        ragDbName: 'CXAE_RAG_BANK_DB',
+        ragGmBankKey: 'CXAE_RAG_BANK_V1',
+        ragGmVectorsKey: 'CXAE_RAG_VECTORS_V1',
+        ragGmVectorsLimitBytes: 4 * 1024 * 1024,
         maxRevealAttempts: 3,
         maxJumpAttempts: 2,
         navigationDelay: 120,
@@ -80,6 +84,20 @@
         imageSendMode: 'auto',
         autoFillDelay: 500,
         collectionDelay: 120,
+        ragEnabled: true,
+        ragMode: 'hybrid',
+        ragTopK: 4,
+        ragDirectFill: true,
+        ragDirectThreshold: 0.96,
+        ragPrefixMaxChars: 24000,
+        ragIncludeAnalysis: true,
+        ragEmbedEnabled: false,
+        ragEmbedPreset: 'local-qwen3',
+        ragEmbedApiBase: 'http://127.0.0.1:18086/v1',
+        ragEmbedApiKey: '',
+        ragEmbedModel: 'Qwen/Qwen3-Embedding-0.6B',
+        ragEmbedDimensions: 512,
+        ragEmbedBatchSize: 16,
     });
 
 
@@ -562,6 +580,8 @@
                 if (typeof GM_getValue === 'function') {
                     const secureKey = GM_getValue('CXAE_AI_API_KEY', '');
                     if (secureKey) settings.aiApiKey = secureKey;
+                    const secureEmbedKey = GM_getValue('CXAE_RAG_EMBED_API_KEY', '');
+                    if (secureEmbedKey) settings.ragEmbedApiKey = secureEmbedKey;
                 }
                 return settings;
             } catch (error) {
@@ -574,6 +594,7 @@
             // API Key 优先存入用户脚本管理器，避免明文写入页面 localStorage。
             const safeCopy = { ...settings };
             delete safeCopy.aiApiKey;
+            delete safeCopy.ragEmbedApiKey;
 
             if (typeof GM_setValue === 'function') {
                 if (settings.aiApiKey) {
@@ -582,6 +603,13 @@
                     GM_deleteValue('CXAE_AI_API_KEY');
                 } else {
                     GM_setValue('CXAE_AI_API_KEY', '');
+                }
+                if (settings.ragEmbedApiKey) {
+                    GM_setValue('CXAE_RAG_EMBED_API_KEY', settings.ragEmbedApiKey);
+                } else if (typeof GM_deleteValue === 'function') {
+                    GM_deleteValue('CXAE_RAG_EMBED_API_KEY');
+                } else {
+                    GM_setValue('CXAE_RAG_EMBED_API_KEY', '');
                 }
                 localStorage.setItem(APP.settingsKey, JSON.stringify(safeCopy));
                 return;
@@ -3334,9 +3362,1233 @@
         }
     }
 
+    class QuestionBankEngine {
+        constructor() {
+            this.items = [];
+            this.files = [];
+            this.vectors = new Map(); // id -> { sig, hash, vec: Float32Array }
+            this.vectorStorageMode = 'memory';
+            this.index = null;
+            this.loaded = false;
+            this._dbPromise = null;
+        }
+
+        hasItems() {
+            return this.items.length > 0;
+        }
+
+        static cleanText(text = '') {
+            return String(text ?? '')
+                .replace(/\u00a0/g, ' ')
+                .replace(/[\uf0b7\u200b-\u200d\ufeff]/g, '')
+                .replace(/\r/g, '')
+                .replace(/[’‘′]/g, "'")
+                .replace(/[“”]/g, '"')
+                .replace(/[\uFF01-\uFF5E]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+                .replace(/→/g, '->')
+                .replace(/≥/g, '>=')
+                .replace(/≤/g, '<=')
+                .replace(/≠/g, '!=')
+                .replace(/[—–−]/g, '-')
+                .replace(/[ \t]+/g, ' ')
+                .trim();
+        }
+
+        static stripVariantChars(text = '') {
+            const map = { '黏': '粘', '爲': '为', '為': '为', '於': '于', '與': '与', '對': '对', '錯': '错', '選': '选', '題': '题', '項': '项' };
+            return String(text || '').replace(/[黏爲為於與對錯選項]/g, ch => map[ch] || ch);
+        }
+
+        static stripStemPrefixes(text = '') {
+            let s = QuestionBankEngine.cleanText(text);
+            for (let i = 0; i < 6; i += 1) {
+                const before = s;
+                s = s.replace(/^\s*\d+\s*[.、．)）]\s*/, '');
+                s = s.replace(/^\s*\([^)]*(?:单选|多选|判断|填空|简答|论述|名词解释|问答|分)[^)]*\)\s*/i, '');
+                s = s.replace(/^\s*\[[^\]]*(?:单选|多选|判断|填空|简答|论述|名词解释|问答)[^\]]*\]\s*/i, '');
+                s = s.replace(/^\s*【[^】]*(?:单选|多选|判断|填空|简答|论述|名词解释|问答)[^】]*】\s*/i, '');
+                if (s === before) break;
+            }
+            return s.trim();
+        }
+
+        static normalizeType(rawType = '', stem = '', options = []) {
+            const merged = QuestionBankEngine.stripVariantChars(`${rawType || ''} ${stem || ''}`);
+            if (/多选/.test(rawType || '')) return '多选题';
+            if (/单选/.test(rawType || '')) return '单选题';
+            if (/判断/.test(rawType || '')) return '判断题';
+            if (/填空/.test(rawType || '')) return '填空题';
+            if (/简答|论述|问答|名词解释|计算|材料|案例|翻译/.test(rawType || '')) return '简答题';
+            if (Array.isArray(options) && options.length === 2) {
+                const optTexts = options.map(o => QuestionBankEngine.canonicalOptionText(o.text ?? o));
+                if (optTexts.every(t => /^(对|错|正确|错误|t|f|true|false)$/.test(t))) return '判断题';
+            }
+            if (/多选/.test(merged)) return '多选题';
+            if (/单选/.test(merged)) return '单选题';
+            if (/判断/.test(merged)) return '判断题';
+            if (/填空/.test(merged)) return '填空题';
+            if (/_{2,}/.test(stem || '')) return '填空题';
+            if (Array.isArray(options) && options.length >= 2) return '单选题';
+            return '';
+        }
+
+        static canonicalStem(text = '') {
+            let s = QuestionBankEngine.stripVariantChars(QuestionBankEngine.stripStemPrefixes(text)).toLowerCase();
+            s = s.replace(/\*\*/g, '').replace(/`/g, '');
+            s = s.replace(/\(\s*\)/g, ' _ ').replace(/_{2,}/g, ' _ ');
+            s = s.replace(/[^\u4e00-\u9fff a-z0-9_<>!=.'+-]/g, ' ');
+            s = s.replace(/\s+/g, ' ').trim();
+            s = s.replace(/(?:\s*_\s*)+$/g, '').replace(/[.!?,;:\s]+$/g, '').trim();
+            return s;
+        }
+
+        static compactStem(text = '') {
+            return QuestionBankEngine.canonicalStem(text).replace(/[_\s.]+/g, m => (m === '.' ? '.' : '')).replace(/(?<!\d)\.(?!\d)/g, '');
+        }
+
+        static canonicalOptionText(text = '') {
+            let s = QuestionBankEngine.stripVariantChars(QuestionBankEngine.cleanText(text)).toLowerCase();
+            s = s.replace(/^[a-h]\s*[.、:：)）]\s*/i, '');
+            s = s.replace(/^\*\*|\*\*$/g, '').replace(/`/g, '');
+            s = s.replace(/[;；。.!！,，:：\s]+$/g, '');
+            s = s.replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff])/g, '$1$2');
+            return s.replace(/\s+/g, ' ').trim();
+        }
+
+        static extractSafetySignature(text = '') {
+            const s = QuestionBankEngine.canonicalStem(text);
+            const polarityWords = [
+                '不可以', '不一致', '不正确', '不可能', '不存在', '不具备', '不符合', '不属于', '不相同', '不适合', '不能', '不是', '没有', '无法', '禁止', '错误', '不同', '不会', '不可', '未必', '非', '无', '未', '没', '否', '错', '误', '不',
+                '可以', '一致', '正确', '必须', '一定', '必然', '绝对', '完全', '所有', '任意', '任何', '仅', '只', '都', '均', '全', '相同', '能',
+                '大于', '小于', '高于', '低于', '多于', '少于', '最快', '最慢', '最高', '最低', '最多', '最少', '最大', '最小', '增加', '减少', '升高', '降低', '促进', '抑制', '开启', '关闭',
+            ];
+            const polarityHits = [];
+            for (const w of polarityWords) {
+                let idx = 0;
+                while ((idx = s.indexOf(w, idx)) !== -1) {
+                    polarityHits.push(`${w}@${idx}`);
+                    idx += w.length;
+                }
+            }
+            const numbersAndOps = (s.match(/<=|>=|!=|->|<|>|=|\d+(?:\.\d+)?/g) || []).join('|');
+            const asciiTerms = Array.from(new Set(
+                (s.match(/[a-z][a-z0-9'-]{1,}/g) || []).filter(t => t.length >= 2)
+            )).sort().join('|');
+            return `${polarityHits.length}:${polarityHits.map(x => x.split('@')[0]).sort().join(',')}#${numbersAndOps}#${asciiTerms}`;
+        }
+
+        static levenshteinSimilarity(a = '', b = '') {
+            if (a === b) return 1;
+            const n = a.length;
+            const m = b.length;
+            if (!n || !m) return 0;
+            if (Math.abs(n - m) / Math.max(n, m) > 0.4) return 0;
+            let prev = new Uint16Array(m + 1);
+            let curr = new Uint16Array(m + 1);
+            for (let j = 0; j <= m; j += 1) prev[j] = j;
+            for (let i = 1; i <= n; i += 1) {
+                curr[0] = i;
+                const ca = a.charCodeAt(i - 1);
+                for (let j = 1; j <= m; j += 1) {
+                    const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+                    curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+                }
+                const tmp = prev;
+                prev = curr;
+                curr = tmp;
+            }
+            return 1 - prev[m] / Math.max(n, m);
+        }
+
+        static tokenize(text = '') {
+            const s = QuestionBankEngine.canonicalStem(text);
+            const tokens = [];
+            const parts = s.match(/[\u4e00-\u9fff]+|[a-z0-9][a-z0-9'._+-]*|<=|>=|!=|->|[<>=]/g) || [];
+            for (const part of parts) {
+                if (/^[\u4e00-\u9fff]+$/.test(part)) {
+                    for (let i = 0; i < part.length; i += 1) {
+                        tokens.push(part[i]);
+                        if (i + 1 < part.length) tokens.push(part.slice(i, i + 2));
+                    }
+                } else if (/^[<>=!]-?/.test(part) || part === '->') {
+                    const opMap = { '>': 'op_gt', '<': 'op_lt', '>=': 'op_ge', '<=': 'op_le', '=': 'op_eq', '!=': 'op_ne', '->': 'op_arrow' };
+                    tokens.push(opMap[part] || part);
+                } else {
+                    const clean = part.replace(/^[-_.+']+|[-_.+']+$/g, '');
+                    if (!clean) continue;
+                    tokens.push(clean);
+                    if (/[-_.+/']/.test(clean)) {
+                        clean.split(/[-_.+/']+/).forEach(sub => {
+                            if (sub) tokens.push(sub);
+                        });
+                    }
+                }
+            }
+            return tokens;
+        }
+
+        static encodeFloat32Base64(vec) {
+            const f32 = vec instanceof Float32Array ? vec : new Float32Array(vec);
+            const bytes = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength);
+            if (typeof Buffer !== 'undefined' && typeof btoa === 'undefined') {
+                return Buffer.from(bytes).toString('base64');
+            }
+            let binary = '';
+            const chunk = 8192;
+            for (let i = 0; i < bytes.length; i += chunk) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+            }
+            return btoa(binary);
+        }
+
+        static decodeFloat32Base64(b64) {
+            if (!b64) return null;
+            let bytes;
+            if (typeof Buffer !== 'undefined' && typeof atob === 'undefined') {
+                const buf = Buffer.from(b64, 'base64');
+                bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength).slice();
+            } else {
+                const binary = atob(b64);
+                bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+            }
+            return new Float32Array(bytes.buffer);
+        }
+
+        static l2Normalize(vec) {
+            const f32 = new Float32Array(vec.length);
+            let sum = 0;
+            for (let i = 0; i < vec.length; i += 1) {
+                const v = Number(vec[i]) || 0;
+                f32[i] = v;
+                sum += v * v;
+            }
+            const norm = Math.sqrt(sum);
+            if (norm > 0) {
+                for (let i = 0; i < f32.length; i += 1) f32[i] /= norm;
+            }
+            return f32;
+        }
+
+        static dotProduct(a, b) {
+            if (!a || !b || a.length !== b.length) return 0;
+            let sum = 0;
+            for (let i = 0; i < a.length; i += 1) sum += a[i] * b[i];
+            return sum;
+        }
+
+        static parseAnswerField(rawAnswerLine, type, options) {
+            const raw = String(rawAnswerLine || '').replace(/\r/g, '').trim();
+            const verified = /【\s*官方已核\s*】/.test(raw);
+            let body = raw
+                .replace(/^[-*]\s*/, '')
+                .replace(/^\*{0,2}\s*(?:正确|正確|参考|參考|标准|標準|最终)?\s*答案\s*\*{0,2}\s*[:：]\s*/i, '')
+                .replace(/`?\s*【\s*官方已核\s*】\s*`?/g, '')
+                .replace(/\*{2}\s*$/, '')
+                .trim();
+
+            if (!body || /^(未获取|未獲取|无|無|暂无|暫無|暂无答案|暫無答案|待核对|待核對|待定|-+)$/i.test(body.replace(/\*\*/g, '').trim())) {
+                return { answerRaw: '', answerNormalized: '', answerLetters: [], answerTexts: [], blankAnswers: [], blankAmbiguous: false, verified };
+            }
+
+            const boldMatch = body.match(/^\*\*([\s\S]+?)\*\*/);
+            const primary = (boldMatch ? boldMatch[1] : body).replace(/\*\*/g, '').trim();
+            const afterBold = boldMatch ? body.slice(boldMatch[0].length).trim() : '';
+            const plainFull = body.replace(/\*\*/g, '').replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
+            const optMap = new Map();
+            (options || []).forEach(opt => {
+                if (opt.letter) optMap.set(opt.letter.toUpperCase(), normalizeText(opt.text));
+            });
+
+            if (type === '判断题') {
+                const head = QuestionBankEngine.stripVariantChars(primary.split(/[（(]/)[0]).trim();
+                let norm = '';
+                if (/^(对|正确|√|t|true|yes|是)$/i.test(head)) norm = '对';
+                else if (/^(错|错误|×|f|false|no|否)$/i.test(head)) norm = '错';
+                else if (/^[AB]$/i.test(head) && optMap.size === 2) {
+                    const mapped = QuestionBankEngine.stripVariantChars(optMap.get(head.toUpperCase()) || '');
+                    if (/^(对|正确|√|t|true)$/i.test(mapped)) norm = '对';
+                    else if (/^(错|错误|×|f|false)$/i.test(mapped)) norm = '错';
+                }
+                return { answerRaw: plainFull, answerNormalized: norm || head, answerLetters: [], answerTexts: norm ? [norm] : [], blankAnswers: [], blankAmbiguous: false, verified };
+            }
+
+            if (type === '填空题') {
+                const cleaned = primary.replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
+                let parts = [];
+                if (/\(\s*\d+\s*\)|（\s*\d+\s*）/.test(cleaned)) {
+                    parts = cleaned
+                        .split(/\s*[;；]?\s*(?:\(\s*\d+\s*\)|（\s*\d+\s*）)\s*/)
+                        .map(p => p.replace(/^[;；、,，\s]+|[;；、,，\s]+$/g, '').trim())
+                        .filter(Boolean);
+                } else if (/\|/.test(cleaned)) {
+                    parts = cleaned.split(/\s*\|\s*/).map(p => p.trim()).filter(Boolean);
+                } else if (/[;；]/.test(cleaned)) {
+                    parts = cleaned.split(/\s*[;；]\s*/).map(p => p.trim()).filter(Boolean);
+                } else if (cleaned) {
+                    parts = [cleaned];
+                }
+                const blankAmbiguous = parts.some(p => /（\s*或|或\s*|\(\s*或|\s\/\s/.test(p));
+                const normalizedParts = parts.map(p => p.replace(/[（(][^）)]*(?:或|\/)[^）)]*[）)]/g, '').trim() || p);
+                return {
+                    answerRaw: plainFull,
+                    answerNormalized: normalizedParts.join(' | '),
+                    answerLetters: [],
+                    answerTexts: normalizedParts,
+                    blankAnswers: normalizedParts,
+                    blankAmbiguous,
+                    verified,
+                };
+            }
+
+            if (type === '单选题' || type === '多选题' || optMap.size >= 2) {
+                const cleanPrimary = primary.replace(/[\uFF21-\uFF28]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).toUpperCase();
+                let letters = [];
+                if (/^[A-H](?:\s*[,，、;；\s]\s*[A-H])*$/.test(cleanPrimary)) {
+                    letters = Array.from(new Set(cleanPrimary.match(/[A-H]/g) || []));
+                } else if (/^[A-H]{2,8}$/.test(cleanPrimary)) {
+                    letters = Array.from(new Set(cleanPrimary.split('')));
+                } else {
+                    const leading = cleanPrimary.match(/^([A-H])(?:\s*[.、:：)）]|\s|$)/);
+                    if (leading) letters = [leading[1]];
+                }
+                const texts = [];
+                for (const letter of letters) {
+                    const fromOpt = optMap.get(letter);
+                    if (fromOpt) texts.push(fromOpt);
+                }
+                if (!texts.length && afterBold) {
+                    const paren = afterBold.match(/^[（(]\s*(?:[A-H]\s*[.、:：)）]\s*)?([\s\S]+?)\s*[）)]/);
+                    if (paren?.[1]) texts.push(normalizeText(paren[1]));
+                }
+                return {
+                    answerRaw: plainFull,
+                    answerNormalized: letters.join(','),
+                    answerLetters: letters,
+                    answerTexts: texts,
+                    blankAnswers: [],
+                    blankAmbiguous: false,
+                    verified,
+                };
+            }
+
+            return { answerRaw: plainFull, answerNormalized: primary, answerLetters: [], answerTexts: primary ? [primary] : [], blankAnswers: [], blankAmbiguous: false, verified };
+        }
+
+        static parseMarkdown(markdownText, fileName = 'bank.md') {
+            const rawLines = String(markdownText || '').replace(/\r/g, '').split('\n');
+            const items = [];
+            let docTitle = fileName.replace(/\.[^.]+$/, '');
+            let sectionType = '';
+            let skipSection = false;
+            let block = null;
+
+            const finalizeBlock = () => {
+                if (!block) return;
+                const stemJoined = block.stemLines.map(l => l.trim()).filter(Boolean).join(' ').trim();
+                const cleanStem = QuestionBankEngine.stripStemPrefixes(stemJoined);
+                const rawHeadingType = block.explicitType || sectionType;
+                const options = block.options
+                    .map(o => ({ letter: o.letter.toUpperCase(), text: normalizeText(o.textLines.join(' ')) }))
+                    .filter(o => o.letter);
+                let type = QuestionBankEngine.normalizeType(rawHeadingType, stemJoined, options);
+                const answerLine = block.answerLines.join('\n').trim();
+                if (!cleanStem || (!answerLine && !options.length)) {
+                    block = null;
+                    return;
+                }
+                const parsedAns = QuestionBankEngine.parseAnswerField(answerLine, type, options);
+                if (!type && parsedAns.answerLetters.length > 1) type = '多选题';
+                else if (!type && parsedAns.answerLetters.length === 1) type = '单选题';
+                if (type === '多选题' && rawHeadingType === '单选题' && parsedAns.answerLetters.length === 1) type = '单选题';
+                const analysis = normalizeText(block.analysisLines.join(' '))
+                    .replace(/^[-*]\s*\*{0,2}\s*解析\s*\*{0,2}\s*[:：]\s*/i, '');
+                const source = normalizeText(block.sourceLines.join(' '))
+                    .replace(/^[-*]\s*\*{0,2}\s*来源\s*\*{0,2}\s*[:：]\s*/i, '') || fileName;
+                const canon = QuestionBankEngine.canonicalStem(cleanStem);
+                const compact = QuestionBankEngine.compactStem(cleanStem);
+                if (!compact) {
+                    block = null;
+                    return;
+                }
+                const typeBucket = /判断/.test(type) ? 'tf' : /填空/.test(type) ? 'blank' : /单选|多选/.test(type) ? 'choice' : 'other';
+                const dedupeKey = `${typeBucket}::${compact}`;
+                items.push({
+                    id: `q_${simpleHash(dedupeKey)}`,
+                    kind: 'question',
+                    dedupeKey,
+                    fileName,
+                    title: docTitle,
+                    type,
+                    question: cleanStem,
+                    canonicalStem: canon,
+                    compactStem: compact,
+                    safetySig: QuestionBankEngine.extractSafetySignature(cleanStem),
+                    options,
+                    ...parsedAns,
+                    analysis,
+                    sources: [source],
+                    images: block.images.slice(),
+                });
+                block = null;
+            };
+
+            const isQuestionHeading = line => {
+                const m = line.match(/^(#{2,4})\s+(.+)$/);
+                if (!m) return null;
+                const level = m[1].length;
+                const text = m[2].trim();
+                if (/^(?:说明|前言|目录|附录|备注|总览|使用说明|注意事项)\b/.test(text)) {
+                    return { kind: 'skip' };
+                }
+                if (/^(?:[一二三四五六七八九十]+[、.．]\s*)?(?:单选题|多选题|选择题|判断题|填空题|简答题|论述题|名词解释|问答题|计算题|材料分析题)/.test(text)) {
+                    return { kind: 'section', text };
+                }
+                if (/^\d+\s*[.、．)）]/.test(text) || /^Q\s*\d*[:：]/i.test(text) || level >= 3) {
+                    return { kind: 'question', text };
+                }
+                return { kind: 'section', text };
+            };
+
+            for (const rawLine of rawLines) {
+                const line = rawLine.trimEnd();
+                const trimmed = line.trim();
+
+                if (/^#\s+/.test(trimmed)) {
+                    docTitle = trimmed.replace(/^#\s+/, '').trim() || docTitle;
+                    continue;
+                }
+
+                const heading = isQuestionHeading(trimmed);
+                if (heading) {
+                    finalizeBlock();
+                    if (heading.kind === 'skip') {
+                        skipSection = true;
+                        continue;
+                    }
+                    skipSection = false;
+                    if (heading.kind === 'section') {
+                        const detected = QuestionBankEngine.normalizeType(heading.text, '', []);
+                        if (detected) sectionType = detected;
+                        continue;
+                    }
+                    block = {
+                        stemLines: [heading.text],
+                        explicitType: '',
+                        options: [],
+                        answerLines: [],
+                        analysisLines: [],
+                        sourceLines: [],
+                        images: [],
+                        state: 'stem',
+                        inMultilineBoldAnswer: false,
+                    };
+                    continue;
+                }
+
+                if (skipSection || !block) continue;
+
+                if (block.inMultilineBoldAnswer) {
+                    if (/^[-*]\s*\*{0,2}\s*(?:解析|来源|备注|图片)\s*\*{0,2}\s*[:：]/.test(trimmed)) {
+                        block.inMultilineBoldAnswer = false;
+                    } else {
+                        if (trimmed) block.answerLines.push(trimmed);
+                        if (/\*\*\s*$/.test(trimmed)) block.inMultilineBoldAnswer = false;
+                        continue;
+                    }
+                }
+
+                if (!trimmed) continue;
+
+                if (/^[-*]\s*\*{0,2}\s*题型\s*\*{0,2}\s*[:：]/.test(trimmed)) {
+                    block.explicitType = trimmed.replace(/^[-*]\s*\*{0,2}\s*题型\s*\*{0,2}\s*[:：]\s*/, '').replace(/\*\*/g, '').trim();
+                    block.state = 'meta';
+                    continue;
+                }
+                if (/^(?:[-*]\s*)?\*{0,2}\s*(?:正确|正確|参考|參考|标准|標準|最终)?\s*答案\s*\*{0,2}\s*[:：]/.test(trimmed)) {
+                    block.answerLines.push(trimmed);
+                    block.state = 'answer';
+                    if (/^\*\*/.test(trimmed) && (trimmed.match(/\*\*/g) || []).length === 1) {
+                        block.inMultilineBoldAnswer = true;
+                    }
+                    continue;
+                }
+                if (/^[-*]\s*\*{0,2}\s*解析\s*\*{0,2}\s*[:：]/.test(trimmed)) {
+                    block.analysisLines.push(trimmed);
+                    block.state = 'analysis';
+                    continue;
+                }
+                if (/^[-*]\s*\*{0,2}\s*来源\s*\*{0,2}\s*[:：]/.test(trimmed)) {
+                    block.sourceLines.push(trimmed);
+                    block.state = 'source';
+                    continue;
+                }
+                if (/^[-*]\s*图片\s*[:：]/.test(trimmed)) {
+                    const url = trimmed.replace(/^[-*]\s*图片\s*[:：]\s*/, '').trim();
+                    if (url) block.images.push(url);
+                    continue;
+                }
+                if (/^[-*]\s*备注\s*[:：]/.test(trimmed) || /^---+$/.test(trimmed)) {
+                    continue;
+                }
+
+                const optMatch = trimmed.match(/^[-*]\s*([A-H\uFF21-\uFF28])\s*[.、．:：)）]\s*(.*)$/);
+                if (optMatch && block.state !== 'analysis' && block.state !== 'answer') {
+                    const letter = optMatch[1].replace(/[\uFF21-\uFF28]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).toUpperCase();
+                    block.options.push({ letter, textLines: optMatch[2] ? [optMatch[2]] : [] });
+                    block.state = 'option';
+                    continue;
+                }
+
+                if (block.state === 'stem') {
+                    block.stemLines.push(trimmed);
+                } else if (block.state === 'option' && block.options.length) {
+                    block.options[block.options.length - 1].textLines.push(trimmed);
+                } else if (block.state === 'analysis') {
+                    block.analysisLines.push(trimmed);
+                } else if (block.state === 'answer') {
+                    block.answerLines.push(trimmed);
+                }
+            }
+            finalizeBlock();
+
+            if (items.length > 0) return items;
+
+            // 若未解析出结构化试题，按段落切分为笔记块供 RAG 检索
+            const cleanedDoc = String(markdownText || '').replace(/\r/g, '').trim();
+            if (!cleanedDoc) return [];
+            const paragraphs = cleanedDoc.split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
+            const chunks = [];
+            let buf = '';
+            let currentHeading = docTitle;
+            const flushChunk = () => {
+                const text = buf.trim();
+                if (!text) return;
+                const dedupeKey = `note::${fileName}::${chunks.length}`;
+                chunks.push({
+                    id: `n_${simpleHash(`${dedupeKey}::${text.slice(0, 80)}`)}`,
+                    kind: 'note',
+                    dedupeKey,
+                    fileName,
+                    title: docTitle,
+                    type: '笔记',
+                    question: currentHeading,
+                    canonicalStem: QuestionBankEngine.canonicalStem(text.slice(0, 500)),
+                    compactStem: QuestionBankEngine.compactStem(text.slice(0, 500)),
+                    safetySig: '',
+                    options: [],
+                    answerRaw: '',
+                    answerNormalized: '',
+                    answerLetters: [],
+                    answerTexts: [],
+                    blankAnswers: [],
+                    blankAmbiguous: false,
+                    verified: false,
+                    analysis: '',
+                    noteText: text,
+                    sources: [fileName],
+                    images: [],
+                });
+                buf = text.slice(-100);
+            };
+            for (const para of paragraphs) {
+                if (/^#{1,4}\s+/.test(para)) {
+                    if (buf.length > 200) flushChunk();
+                    currentHeading = para.replace(/^#{1,4}\s+/, '').trim() || docTitle;
+                    buf = `${para}\n`;
+                    continue;
+                }
+                if (buf.length + para.length > 720 && buf.length > 120) flushChunk();
+                buf += `${buf ? '\n' : ''}${para}`;
+            }
+            flushChunk();
+            return chunks;
+        }
+
+        static embeddingDocText(item) {
+            if (item.kind === 'note') return `${item.question}\n${item.noteText || ''}`.slice(0, 1200);
+            const optLines = (item.options || []).map(o => `${o.letter}. ${o.text}`).join(' ');
+            const ans = item.answerTexts?.length ? item.answerTexts.join('；') : (item.answerRaw || '');
+            const analysis = item.analysis ? ` 解析：${item.analysis.slice(0, 220)}` : '';
+            return `[${item.type || '题目'}] ${item.question}${optLines ? ` 选项：${optLines}` : ''}${ans ? ` 答案：${ans}` : ''}${analysis}`.trim();
+        }
+
+        static embeddingSignature(settings = {}) {
+            const base = normalizeText(settings.ragEmbedApiBase || '').replace(/\/+$/, '').toLowerCase();
+            const model = normalizeText(settings.ragEmbedModel || '');
+            const dim = Number(settings.ragEmbedDimensions) || 0;
+            return `${base}|${model}|${dim}`;
+        }
+
+        async openDb() {
+            if (this._dbPromise) return this._dbPromise;
+            if (typeof indexedDB === 'undefined') return null;
+            this._dbPromise = new Promise(resolve => {
+                try {
+                    const req = indexedDB.open(APP.ragDbName, 1);
+                    req.onupgradeneeded = () => {
+                        const db = req.result;
+                        if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+                    };
+                    req.onsuccess = () => resolve(req.result);
+                    req.onerror = () => resolve(null);
+                } catch {
+                    resolve(null);
+                }
+            });
+            return this._dbPromise;
+        }
+
+        async idbGet(key) {
+            const db = await this.openDb();
+            if (!db) return null;
+            return new Promise(resolve => {
+                try {
+                    const tx = db.transaction('kv', 'readonly');
+                    const req = tx.objectStore('kv').get(key);
+                    req.onsuccess = () => resolve(req.result ?? null);
+                    req.onerror = () => resolve(null);
+                } catch {
+                    resolve(null);
+                }
+            });
+        }
+
+        async idbSet(key, value) {
+            const db = await this.openDb();
+            if (!db) return false;
+            return new Promise(resolve => {
+                try {
+                    const tx = db.transaction('kv', 'readwrite');
+                    tx.objectStore('kv').put(value, key);
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = () => resolve(false);
+                } catch {
+                    resolve(false);
+                }
+            });
+        }
+
+        async init() {
+            if (this.loaded) return;
+            this.loaded = true;
+            try {
+                let bankRaw = null;
+                if (typeof GM_getValue === 'function') {
+                    const gmBank = GM_getValue(APP.ragGmBankKey, '');
+                    if (gmBank) bankRaw = typeof gmBank === 'string' ? JSON.parse(gmBank) : gmBank;
+                }
+                if (!bankRaw) bankRaw = await this.idbGet('bank');
+                if (bankRaw && Array.isArray(bankRaw.items)) {
+                    this.items = bankRaw.items;
+                    this.files = Array.isArray(bankRaw.files) ? bankRaw.files : [];
+                }
+
+                let vecRaw = null;
+                if (typeof GM_getValue === 'function') {
+                    const gmVec = GM_getValue(APP.ragGmVectorsKey, '');
+                    if (gmVec) {
+                        vecRaw = typeof gmVec === 'string' ? JSON.parse(gmVec) : gmVec;
+                        this.vectorStorageMode = 'gm+idb';
+                    }
+                }
+                if (!vecRaw) {
+                    vecRaw = await this.idbGet('vectors');
+                    if (vecRaw) this.vectorStorageMode = 'idb';
+                }
+                if (vecRaw && typeof vecRaw === 'object') {
+                    this.vectors.clear();
+                    for (const [id, rec] of Object.entries(vecRaw)) {
+                        const vec = QuestionBankEngine.decodeFloat32Base64(rec?.b64);
+                        if (vec && vec.length) this.vectors.set(id, { sig: rec.sig || '', hash: rec.hash || '', vec });
+                    }
+                }
+            } catch (error) {
+                console.warn('[CXAE] 加载本地题库失败。', error);
+            }
+            this.rebuildIndex();
+        }
+
+        async persistBank() {
+            const payload = { version: 1, updatedAt: Date.now(), files: this.files, items: this.items };
+            if (typeof GM_setValue === 'function') {
+                try {
+                    GM_setValue(APP.ragGmBankKey, JSON.stringify(payload));
+                } catch (error) {
+                    console.warn('[CXAE] GM 存储题库失败，回退 IndexedDB。', error);
+                }
+            }
+            await this.idbSet('bank', payload);
+        }
+
+        async persistVectors() {
+            const serialized = {};
+            for (const [id, rec] of this.vectors.entries()) {
+                if (rec?.vec?.length) {
+                    serialized[id] = { sig: rec.sig, hash: rec.hash, b64: QuestionBankEngine.encodeFloat32Base64(rec.vec) };
+                }
+            }
+            const json = JSON.stringify(serialized);
+            if (typeof GM_setValue === 'function') {
+                if (json.length <= APP.ragGmVectorsLimitBytes) {
+                    try {
+                        GM_setValue(APP.ragGmVectorsKey, json);
+                        this.vectorStorageMode = 'gm+idb';
+                    } catch {
+                        this.vectorStorageMode = 'idb';
+                    }
+                } else {
+                    if (typeof GM_deleteValue === 'function') GM_deleteValue(APP.ragGmVectorsKey);
+                    this.vectorStorageMode = 'idb';
+                }
+            }
+            await this.idbSet('vectors', serialized);
+        }
+
+        rebuildIndex() {
+            const docs = [];
+            const df = new Map();
+            let totalLen = 0;
+            for (let i = 0; i < this.items.length; i += 1) {
+                const item = this.items[i];
+                const stemTokens = QuestionBankEngine.tokenize(item.kind === 'note' ? (item.noteText || item.question) : item.question);
+                const optTokens = item.kind === 'question' && item.options?.length
+                    ? QuestionBankEngine.tokenize(item.options.map(o => o.text).join(' '))
+                    : [];
+                const tf = new Map();
+                for (const t of stemTokens) tf.set(t, (tf.get(t) || 0) + 1.6);
+                for (const t of optTokens) tf.set(t, (tf.get(t) || 0) + 0.6);
+                const len = stemTokens.length * 1.6 + optTokens.length * 0.6 || 1;
+                totalLen += len;
+                for (const t of tf.keys()) df.set(t, (df.get(t) || 0) + 1);
+                docs.push({ tf, len });
+            }
+            const n = this.items.length || 1;
+            const idf = new Map();
+            for (const [t, freq] of df.entries()) {
+                idf.set(t, Math.log(1 + (n - freq + 0.5) / (freq + 0.5)));
+            }
+            this.index = { docs, idf, avgLen: totalLen / n };
+        }
+
+        async importFiles(fileEntries = []) {
+            await this.init();
+            const byKey = new Map();
+            for (const item of this.items) byKey.set(item.dedupeKey, item);
+            const fileMap = new Map();
+            for (const f of this.files) fileMap.set(f.name, f);
+
+            let added = 0;
+            let updated = 0;
+            let skippedDup = 0;
+            let parsedTotal = 0;
+
+            const rankEntry = e => (e.verified ? 100 : 0) + (e.answerNormalized ? 40 : 0) + Math.min(30, Math.floor((e.analysis || '').length / 20)) + (e.options?.length ? 5 : 0);
+
+            for (const entry of fileEntries) {
+                const name = normalizeText(entry?.name || 'bank.md') || 'bank.md';
+                const text = String(entry?.text || '');
+                const parsed = QuestionBankEngine.parseMarkdown(text, name);
+                parsedTotal += parsed.length;
+                fileMap.set(name, {
+                    name,
+                    size: text.length,
+                    count: parsed.length,
+                    updatedAt: Date.now(),
+                    rawText: text.length <= 200000 ? text : text.slice(0, 200000),
+                });
+                for (const item of parsed) {
+                    const existing = byKey.get(item.dedupeKey);
+                    if (!existing) {
+                        byKey.set(item.dedupeKey, item);
+                        added += 1;
+                    } else if (rankEntry(item) > rankEntry(existing)) {
+                        const mergedSources = Array.from(new Set([...(existing.sources || []), ...(item.sources || [])]));
+                        byKey.set(item.dedupeKey, { ...item, id: existing.id, sources: mergedSources });
+                        updated += 1;
+                    } else {
+                        existing.sources = Array.from(new Set([...(existing.sources || []), ...(item.sources || [])]));
+                        skippedDup += 1;
+                    }
+                }
+            }
+
+            this.items = Array.from(byKey.values());
+            this.files = Array.from(fileMap.values());
+            const validIds = new Set(this.items.map(i => i.id));
+            for (const id of Array.from(this.vectors.keys())) {
+                if (!validIds.has(id)) this.vectors.delete(id);
+            }
+            this.rebuildIndex();
+            await this.persistBank();
+            return { added, updated, skippedDup, parsedTotal, totalItems: this.items.length, totalFiles: this.files.length };
+        }
+
+        async clear() {
+            this.items = [];
+            this.files = [];
+            this.vectors.clear();
+            this.rebuildIndex();
+            if (typeof GM_deleteValue === 'function') {
+                GM_deleteValue(APP.ragGmBankKey);
+                GM_deleteValue(APP.ragGmVectorsKey);
+            }
+            await this.idbSet('bank', null);
+            await this.idbSet('vectors', null);
+        }
+
+        getStats(settings = {}) {
+            const sig = QuestionBankEngine.embeddingSignature(settings);
+            let questions = 0;
+            let notes = 0;
+            let answered = 0;
+            let verified = 0;
+            let withAnalysis = 0;
+            let indexed = 0;
+            for (const item of this.items) {
+                if (item.kind === 'note') notes += 1;
+                else {
+                    questions += 1;
+                    if (item.answerNormalized) answered += 1;
+                    if (item.verified) verified += 1;
+                    if (item.analysis) withAnalysis += 1;
+                }
+                const rec = this.vectors.get(item.id);
+                if (rec && rec.sig === sig && rec.vec?.length) indexed += 1;
+            }
+            return {
+                files: this.files.length,
+                total: this.items.length,
+                questions,
+                notes,
+                answered,
+                verified,
+                withAnalysis,
+                indexed,
+                vectorStorageMode: this.vectorStorageMode,
+            };
+        }
+
+        async requestEmbeddings(texts, settings = {}, { isQuery = false, timeoutMs = 15000 } = {}) {
+            const rawBase = normalizeText(settings.ragEmbedApiBase || '').replace(/\/+$/, '');
+            if (!rawBase) throw new Error('未配置 Embedding API 地址');
+            const apiBase = rawBase.replace(/\/embeddings$/i, '');
+            const isLocal = isLocalApiEndpoint(apiBase);
+            const apiKey = normalizeText(settings.ragEmbedApiKey || '');
+            if (!isLocal && !apiKey) throw new Error('未配置 Embedding API Key');
+            const model = normalizeText(settings.ragEmbedModel || 'Qwen/Qwen3-Embedding-0.6B');
+            const url = `${apiBase}/embeddings`;
+            const dims = Number(settings.ragEmbedDimensions) || 0;
+            const useQwenInstruct = isQuery && /qwen.*embedding/i.test(model);
+            const input = useQwenInstruct
+                ? texts.map(t => `Instruct: Given a student exam question, retrieve the matching question, answer, or relevant reference passage from the question bank.\nQuery: ${t}`)
+                : texts;
+
+            const headers = { 'Content-Type': 'application/json' };
+            if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+            const send = includeDims => new Promise((resolve, reject) => {
+                const body = { model, input };
+                if (includeDims && dims >= 32 && dims <= 4096) body.dimensions = dims;
+                const payloadStr = JSON.stringify(body);
+                const handleJson = (status, text) => {
+                    if (status < 200 || status >= 300) {
+                        let detail = text.slice(0, 180);
+                        try {
+                            const parsed = JSON.parse(text || '{}');
+                            detail = parsed?.error?.message || parsed?.message || detail;
+                        } catch { /* ignore */ }
+                        reject(new Error(`Embedding 请求失败（${status}）：${detail}`));
+                        return;
+                    }
+                    try {
+                        const data = JSON.parse(text || '{}');
+                        const list = Array.isArray(data?.data) ? data.data.slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0)) : [];
+                        if (list.length !== texts.length) {
+                            reject(new Error(`Embedding 返回条数不匹配（期望 ${texts.length}，实际 ${list.length}）`));
+                            return;
+                        }
+                        resolve(list.map(row => QuestionBankEngine.l2Normalize(row.embedding || [])));
+                    } catch (err) {
+                        reject(new Error(`Embedding 响应解析失败：${err.message || err}`));
+                    }
+                };
+                if (typeof GM_xmlhttpRequest === 'undefined') {
+                    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+                    fetch(url, { method: 'POST', headers, body: payloadStr, signal: controller?.signal })
+                        .then(async res => {
+                            const text = await res.text();
+                            if (timer) clearTimeout(timer);
+                            handleJson(res.status, text);
+                        })
+                        .catch(err => {
+                            if (timer) clearTimeout(timer);
+                            reject(new Error(`Embedding 网络错误：${err?.message || err}`));
+                        });
+                    return;
+                }
+                GM_xmlhttpRequest({
+                    method: 'POST',
+                    url,
+                    headers,
+                    anonymous: true,
+                    timeout: timeoutMs,
+                    data: payloadStr,
+                    onload: res => handleJson(Number(res.status) || 0, res.responseText || ''),
+                    onerror: () => reject(new Error(isLocal ? '本地 Embedding 服务未启动或端口不可达' : 'Embedding 网络请求失败')),
+                    ontimeout: () => reject(new Error('Embedding 请求超时')),
+                });
+            });
+
+            try {
+                return await send(true);
+            } catch (error) {
+                if (dims && /dimension/i.test(error?.message || '')) {
+                    return send(false);
+                }
+                throw error;
+            }
+        }
+
+        async indexEmbeddings(settings = {}, { force = false, onProgress = null } = {}) {
+            await this.init();
+            if (!this.items.length) return { total: 0, embedded: 0, cached: 0 };
+            const sig = QuestionBankEngine.embeddingSignature(settings);
+            const batchSize = Math.max(1, Math.min(64, Number(settings.ragEmbedBatchSize) || 16));
+            const todo = [];
+            let cached = 0;
+
+            for (const item of this.items) {
+                const docText = QuestionBankEngine.embeddingDocText(item);
+                const hash = simpleHash(docText);
+                const prev = this.vectors.get(item.id);
+                if (!force && prev && prev.sig === sig && prev.hash === hash && prev.vec?.length) {
+                    cached += 1;
+                    continue;
+                }
+                todo.push({ id: item.id, hash, docText });
+            }
+
+            let embedded = 0;
+            for (let i = 0; i < todo.length; i += batchSize) {
+                const slice = todo.slice(i, i + batchSize);
+                const vecs = await this.requestEmbeddings(slice.map(s => s.docText), settings, { isQuery: false, timeoutMs: 60000 });
+                for (let j = 0; j < slice.length; j += 1) {
+                    this.vectors.set(slice[j].id, { sig, hash: slice[j].hash, vec: vecs[j] });
+                }
+                embedded += slice.length;
+                if (typeof onProgress === 'function') onProgress(embedded, todo.length, cached);
+            }
+            if (embedded > 0) await this.persistVectors();
+            return { total: this.items.length, embedded, cached };
+        }
+
+        async testEmbedding(settings = {}) {
+            const t0 = Date.now();
+            const vecs = await this.requestEmbeddings(['DNA连接酶催化形成磷酸二酯键'], settings, { isQuery: true, timeoutMs: 15000 });
+            return { dimensions: vecs[0]?.length || 0, elapsedMs: Date.now() - t0 };
+        }
+
+        static normalizeOptionEntries(options = []) {
+            return (Array.isArray(options) ? options : []).map((opt, idx) => {
+                if (opt && typeof opt === 'object' && 'content' in opt) return opt;
+                const raw = normalizeText(opt);
+                const m = raw.match(/^([A-H\uFF21-\uFF28])\s*[.\u3001\uFF0E:\uFF1A)\uFF09]\s*(.*)$/);
+                const rawLetter = m?.[1]
+                    ? m[1].replace(/[\uFF21-\uFF28]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).toUpperCase()
+                    : (idx < 8 ? String.fromCharCode(65 + idx) : '');
+                const content = m ? normalizeText(m[2]) : raw;
+                const promptLetter = idx < 8 ? String.fromCharCode(65 + idx) : rawLetter;
+                return { promptLetter, rawLetter, content, raw };
+            });
+        }
+
+        tryDirectMatch(query, hit, settings = {}) {
+            if (!settings.ragDirectFill || !hit?.directEligible) return null;
+            const entry = hit.entry;
+            if (!entry || entry.kind !== 'question' || !entry.answerNormalized) return null;
+            const optionEntries = QuestionBankEngine.normalizeOptionEntries(query.options);
+
+            // 若题目或候选选项含纯图片占位符，不盲目直填，交由模型看图判断
+            if (optionEntries.some(o => /\[图片\]/.test(o.content)) || (entry.options || []).some(o => /\[图片\]/.test(o.text))) {
+                return null;
+            }
+            if (Array.isArray(query.images) && query.images.length > 0 && entry.type !== '判断题') {
+                return null;
+            }
+
+            if (entry.type === '判断题') {
+                if (entry.answerNormalized !== '对' && entry.answerNormalized !== '错') return null;
+                return {
+                    answer: entry.answerNormalized,
+                    confidence: 1,
+                    source: 'rag-direct',
+                    ragMatch: hit,
+                };
+            }
+
+            if (entry.type === '填空题') {
+                if (!entry.blankAnswers?.length || entry.blankAmbiguous) return null;
+                return {
+                    answer: entry.blankAnswers.join(' | '),
+                    confidence: 1,
+                    source: 'rag-direct',
+                    ragMatch: hit,
+                };
+            }
+
+            if ((entry.type === '单选题' || entry.type === '多选题') && entry.answerTexts?.length && optionEntries.length >= 2) {
+                const selectedOptions = [];
+                const usedLetters = new Set();
+                for (const targetText of entry.answerTexts) {
+                    const targetCanon = QuestionBankEngine.canonicalOptionText(targetText);
+                    if (!targetCanon) return null;
+                    const exactMatches = optionEntries.filter(o => QuestionBankEngine.canonicalOptionText(o.content) === targetCanon);
+                    if (exactMatches.length !== 1) return null;
+                    const picked = exactMatches[0];
+                    const letter = picked.rawLetter || picked.promptLetter;
+                    if (!letter || usedLetters.has(letter)) return null;
+                    usedLetters.add(letter);
+                    selectedOptions.push({ letter, content: picked.content });
+                }
+                if (selectedOptions.length !== entry.answerTexts.length) return null;
+                return {
+                    answer: selectedOptions.map(s => s.letter).join(','),
+                    selectedOptions,
+                    confidence: 1,
+                    source: 'rag-direct',
+                    ragMatch: hit,
+                };
+            }
+            return null;
+        }
+
+        async search(query, settings = {}, { topK = null } = {}) {
+            await this.init();
+            if (!this.items.length) {
+                return { modeUsed: 'empty', degradedReason: '', hits: [], directResult: null };
+            }
+            if (!this.index) this.rebuildIndex();
+
+            const k = Math.max(1, Math.min(10, Number(topK || settings.ragTopK) || 4));
+            const threshold = Math.max(0.85, Math.min(1, Number(settings.ragDirectThreshold) || 0.96));
+            const qStem = QuestionBankEngine.stripStemPrefixes(query?.question || '');
+            const qCompact = QuestionBankEngine.compactStem(qStem);
+            const qSig = QuestionBankEngine.extractSafetySignature(qStem);
+            const qType = QuestionBankEngine.normalizeType(query?.type || '', qStem, query?.options || []);
+            const qTypeBucket = /判断/.test(qType) ? 'tf' : /填空/.test(qType) ? 'blank' : /单选|多选/.test(qType) ? 'choice' : '';
+            const qOptionEntries = QuestionBankEngine.normalizeOptionEntries(query?.options);
+            const qOptionSet = new Set(qOptionEntries.map(o => QuestionBankEngine.canonicalOptionText(o.content)).filter(Boolean));
+            const qTokens = QuestionBankEngine.tokenize(`${qStem} ${qOptionEntries.map(o => o.content).join(' ')}`);
+
+            const { docs, idf, avgLen } = this.index;
+            const k1 = 1.5;
+            const b = 0.75;
+
+            const scored = new Array(this.items.length);
+            for (let i = 0; i < this.items.length; i += 1) {
+                const item = this.items[i];
+                const doc = docs[i];
+                let bm25 = 0;
+                for (const t of qTokens) {
+                    const freq = doc.tf.get(t);
+                    if (!freq) continue;
+                    const termIdf = idf.get(t) || 0;
+                    bm25 += termIdf * ((freq * (k1 + 1)) / (freq + k1 * (1 - b + (b * doc.len) / avgLen)));
+                }
+                const exact = item.kind === 'question' && Boolean(qCompact) && qCompact === item.compactStem;
+                const editSim = exact ? 1 : (item.kind === 'question' && qCompact ? QuestionBankEngine.levenshteinSimilarity(qCompact, item.compactStem) : 0);
+                let optionOverlap = 0;
+                if (item.kind === 'question' && qOptionSet.size && item.options?.length) {
+                    let common = 0;
+                    const eSet = new Set(item.options.map(o => QuestionBankEngine.canonicalOptionText(o.text)).filter(Boolean));
+                    for (const t of qOptionSet) if (eSet.has(t)) common += 1;
+                    optionOverlap = common / Math.max(qOptionSet.size, eSet.size, 1);
+                }
+                const eTypeBucket = /判断/.test(item.type) ? 'tf' : /填空/.test(item.type) ? 'blank' : /单选|多选/.test(item.type) ? 'choice' : '';
+                const typeCompatible = !qTypeBucket || !eTypeBucket || qTypeBucket === eTypeBucket;
+                const safetyMatch = item.safetySig === qSig;
+                let directEligible = false;
+                let directRejectReason = '';
+                if (item.kind !== 'question' || !item.answerNormalized) {
+                    directRejectReason = '无标准答案';
+                } else if (!typeCompatible) {
+                    directRejectReason = `题型不一致(${eTypeBucket}!=${qTypeBucket})`;
+                } else if (exact) {
+                    directEligible = true;
+                } else if (!safetyMatch) {
+                    directRejectReason = '否定词/数值/术语不一致';
+                } else if (eTypeBucket === 'choice' && editSim >= threshold && optionOverlap >= 0.99 && Math.abs(qCompact.length - item.compactStem.length) <= 2) {
+                    directEligible = true;
+                } else {
+                    directRejectReason = '非完全一致原题';
+                }
+                scored[i] = {
+                    idx: i,
+                    entry: item,
+                    bm25,
+                    vectorScore: null,
+                    rrfScore: 0,
+                    exact,
+                    editSim,
+                    optionOverlap,
+                    typeCompatible,
+                    safetyMatch,
+                    directEligible,
+                    directRejectReason,
+                };
+            }
+
+            let modeUsed = 'lexical';
+            let degradedReason = '';
+            const wantHybrid = (settings.ragMode || 'hybrid') === 'hybrid' && Boolean(settings.ragEmbedEnabled);
+            const sig = QuestionBankEngine.embeddingSignature(settings);
+            const hasVectors = wantHybrid && this.items.some(item => {
+                const rec = this.vectors.get(item.id);
+                return rec && rec.sig === sig && rec.vec?.length;
+            });
+
+            if (wantHybrid && !hasVectors) {
+                degradedReason = '已开启 Embedding，但尚未为当前题库建立向量索引，已自动回退纯 BM25';
+            } else if (hasVectors) {
+                // 若已经存在完全精确命中且开启了直填，直接跳过网络 embedding 省延迟
+                const earlyExact = scored.find(s => s.exact && s.directEligible && s.entry.verified) || scored.find(s => s.exact && s.directEligible);
+                const earlyDirect = earlyExact ? this.tryDirectMatch(query, earlyExact, settings) : null;
+                if (!earlyDirect) {
+                    try {
+                        const qText = `${qStem}${qOptionEntries.length ? ` 选项：${qOptionEntries.map(o => o.content).join(' ')}` : ''}`;
+                        const [qVec] = await this.requestEmbeddings([qText], settings, { isQuery: true, timeoutMs: 8000 });
+                        for (const s of scored) {
+                            const rec = this.vectors.get(s.entry.id);
+                            if (rec && rec.sig === sig && rec.vec?.length === qVec.length) {
+                                s.vectorScore = QuestionBankEngine.dotProduct(qVec, rec.vec);
+                            }
+                        }
+                        modeUsed = 'hybrid';
+                    } catch (error) {
+                        degradedReason = `${error?.message || 'Embedding 调用失败'}，已回退纯 BM25`;
+                    }
+                }
+            }
+
+            const rrfK = 60;
+            const lexRanked = scored.slice().sort((a, b) => (b.bm25 + (b.exact ? 1000 : 0) + (b.typeCompatible ? 0.5 : 0)) - (a.bm25 + (a.exact ? 1000 : 0) + (a.typeCompatible ? 0.5 : 0)));
+            lexRanked.forEach((s, rank) => {
+                s.rankLex = rank + 1;
+                s.rrfScore += (modeUsed === 'hybrid' ? 0.55 : 1.0) / (rrfK + s.rankLex);
+            });
+
+            if (modeUsed === 'hybrid') {
+                const vecRanked = scored.filter(s => s.vectorScore !== null).sort((a, b) => b.vectorScore - a.vectorScore);
+                vecRanked.forEach((s, rank) => {
+                    s.rankVec = rank + 1;
+                    s.rrfScore += 0.45 / (rrfK + s.rankVec);
+                });
+            }
+
+            scored.forEach(s => {
+                if (s.exact && s.typeCompatible) s.rrfScore += 2.0 + (s.entry.verified ? 0.2 : 0);
+                else if (s.exact) s.rrfScore += 0.8;
+                else if (s.editSim >= 0.88 && s.typeCompatible) s.rrfScore += 0.15 * s.editSim;
+                if (s.optionOverlap >= 0.75) s.rrfScore += 0.08;
+            });
+
+            scored.sort((a, b) => b.rrfScore - a.rrfScore);
+            const hits = scored.slice(0, k).filter(s => s.bm25 > 0.05 || (s.vectorScore ?? 0) > 0.35 || s.exact || s.editSim >= 0.6);
+
+            let directResult = null;
+            for (const hit of hits) {
+                if (!hit.directEligible) continue;
+                const matched = this.tryDirectMatch(query, hit, settings);
+                if (matched) {
+                    directResult = matched;
+                    modeUsed = 'direct';
+                    break;
+                }
+            }
+
+            return { modeUsed, degradedReason, hits, directResult };
+        }
+
+        formatRagContext(hits = [], settings = {}) {
+            if (!hits.length) return '';
+            const includeAnalysis = settings.ragIncludeAnalysis !== false;
+            const blocks = hits.map((hit, idx) => {
+                const e = hit.entry;
+                const tag = hit.exact
+                    ? '原题精确匹配'
+                    : (hit.vectorScore !== null
+                        ? `混合相关 · 语义${hit.vectorScore.toFixed(2)}`
+                        : `字面相关 · 相似度${hit.editSim.toFixed(2)}`);
+                if (e.kind === 'note') {
+                    return `[参考${idx + 1} | ${tag} | 笔记：${e.question}]\n${(e.noteText || '').slice(0, 600)}`;
+                }
+                const verifiedTag = e.verified ? ' [官方已核]' : '';
+                const lines = [`[参考${idx + 1} | ${tag} | ${e.type || '题目'}${verifiedTag}] ${e.question}`];
+                if (e.options?.length) {
+                    lines.push(`原选项：${e.options.map(o => `${o.letter}.${o.text}`).join(' / ')}`);
+                }
+                if (e.answerNormalized) {
+                    const ansText = e.answerTexts?.length && (e.type === '单选题' || e.type === '多选题')
+                        ? `${e.answerTexts.join('；')}（原卷字母：${e.answerLetters.join(',')}，请勿直接照抄字母，务必按文字匹配当前页面选项）`
+                        : (e.answerRaw || e.answerNormalized);
+                    lines.push(`参考答案：${ansText}`);
+                }
+                if (includeAnalysis && e.analysis) {
+                    lines.push(`解析：${e.analysis.slice(0, 260)}`);
+                }
+                return lines.join('\n');
+            });
+
+            return [
+                '【参考题库（仅供辅助核对）】',
+                '注意：1) 若参考题与当前题存在哪怕一字之差（如“不/非/无/未”、数值、“>”/“<”、“转染/转导”、“同裂/同尾”等），必须严格以当前题干为准独立作答，切勿照抄；2) 考试选项可能已乱序，务必根据参考答案的【文字内容】匹配当前题目的正确选项字母。',
+                ...blocks,
+                '【参考题库结束】',
+            ].join('\n\n');
+        }
+
+        buildPrefixContext(settings = {}) {
+            if (!this.items.length) return '';
+            const maxChars = Math.max(4000, Math.min(120000, Number(settings.ragPrefixMaxChars) || 24000));
+            const includeAnalysis = settings.ragIncludeAnalysis !== false;
+            const header = '以下是用户导入的完整参考题库/笔记（请利用它们辅助作答，但注意：① 若考题与题库有一字之差，如否定词、数值、符号或相近术语，务必以当前考题为准独立判断；② 网考选项可能乱序，务必按答案文字内容匹配当前页面选项字母）：\n\n';
+            let body = '';
+            const rawCombined = this.files.map(f => f.rawText || '').filter(Boolean).join('\n\n---\n\n');
+            if (rawCombined && rawCombined.length + header.length <= maxChars) {
+                body = rawCombined;
+            } else {
+                const lines = [];
+                let used = header.length;
+                for (let i = 0; i < this.items.length; i += 1) {
+                    const e = this.items[i];
+                    let entryText = '';
+                    if (e.kind === 'note') {
+                        entryText = `[笔记 ${e.question}] ${e.noteText || ''}`;
+                    } else {
+                        const ans = e.answerTexts?.length && (e.type === '单选题' || e.type === '多选题')
+                            ? e.answerTexts.join('；')
+                            : (e.answerNormalized || '无答案');
+                        entryText = `${i + 1}. [${e.type || '题'}] ${e.question} => ${ans}${includeAnalysis && e.analysis ? `（${e.analysis.slice(0, 120)}）` : ''}`;
+                    }
+                    if (used + entryText.length + 1 > maxChars) {
+                        lines.push(`...（已达前缀上限 ${maxChars} 字符，其余 ${this.items.length - i} 条未放入）`);
+                        break;
+                    }
+                    lines.push(entryText);
+                    used += entryText.length + 1;
+                }
+                body = lines.join('\n');
+            }
+            return `${header}${body}`;
+        }
+    }
+
     class AIClient {
-        constructor(settingsStore) {
+        constructor(settingsStore, questionBank = null) {
             this.settingsStore = settingsStore;
+            this.questionBank = questionBank;
         }
 
         getSettings() {
@@ -3653,7 +4905,7 @@
             ];
         }
 
-        buildPromptDetails({ type, question, options, imageOcrText = '', imageCount = 0 }) {
+        buildPromptDetails({ type, question, options, imageOcrText = '', imageCount = 0, ragContext = '' }) {
             const optionEntries = Array.isArray(options)
                 ? options.map((opt, i) => {
                     const rawText = normalizeText(opt);
@@ -3692,8 +4944,11 @@
             const ocrBlock = normalizeText(imageOcrText)
                 ? `\n\n图片OCR内容：\n${imageOcrText}`
                 : '';
+            const ragBlock = normalizeText(ragContext)
+                ? `${ragContext}\n\n`
+                : '';
 
-            const prompt = `${typeInstruction}
+            const prompt = `${ragBlock}${typeInstruction}
 不要解释，不要复述题目，不要使用 Markdown，不要输出 JSON。
 
 题目：${question}${imageHint}${ocrBlock}
@@ -4375,9 +5630,11 @@ ${optionsText}`;
             return { answer: '', confidence: 0 };
         }
 
-        async runTextAnswer(prompt, type) {
+        async runTextAnswer(prompt, type, systemPrefix = '') {
+            const baseSystem = '你是考试答题助手。只输出最终答案本身，不要解释，不要 Markdown，不要 JSON。';
+            const systemContent = normalizeText(systemPrefix) ? `${baseSystem}\n\n${systemPrefix}` : baseSystem;
             const messages = [
-                { role: 'system', content: '你是考试答题助手。只输出最终答案本身，不要解释，不要 Markdown，不要 JSON。' },
+                { role: 'system', content: systemContent },
                 { role: 'user', content: prompt },
             ];
 
@@ -4385,18 +5642,20 @@ ${optionsText}`;
             let result = this.parseAIResponse(content, type);
             if (normalizeText(result.answer)) return result;
 
-            // 第一次回复为空白或不可解析时，用更短的提示再试一次。
+            // 第一次回复为空白或不可解析时，保持相同 system 前缀以复用 KV Cache，仅补充更短提醒重试一次。
             const retryMessages = [
-                { role: 'system', content: '只返回答案，不要解释。' },
-                { role: 'user', content: `${prompt}\n\n再次强调：只输出最终答案。` },
+                { role: 'system', content: systemContent },
+                { role: 'user', content: `${prompt}\n\n再次强调：只输出最终答案，不要解释。` },
             ];
             content = await this.chat(retryMessages, { jsonMode: false });
             return this.parseAIResponse(content, type);
         }
 
-        async runVisionAnswer(prompt, type, imageDataUrls) {
+        async runVisionAnswer(prompt, type, imageDataUrls, systemPrefix = '') {
+            const baseSystem = '你是考试答题助手。请结合题目文字、选项和图片作答。只输出最终答案本身，不要解释，不要 Markdown，不要 JSON。';
+            const systemContent = normalizeText(systemPrefix) ? `${baseSystem}\n\n${systemPrefix}` : baseSystem;
             const messages = [
-                { role: 'system', content: '你是考试答题助手。请结合题目文字、选项和图片作答。只输出最终答案本身，不要解释，不要 Markdown，不要 JSON。' },
+                { role: 'system', content: systemContent },
                 { role: 'user', content: this.buildVisionUserContent(prompt, imageDataUrls) },
             ];
 
@@ -4405,8 +5664,8 @@ ${optionsText}`;
             if (normalizeText(result.answer)) return result;
 
             const retryMessages = [
-                { role: 'system', content: '只返回答案，不要解释。' },
-                { role: 'user', content: this.buildVisionUserContent(`${prompt}\n\n再次强调：只输出最终答案。`, imageDataUrls) },
+                { role: 'system', content: systemContent },
+                { role: 'user', content: this.buildVisionUserContent(`${prompt}\n\n再次强调：只输出最终答案，不要解释。`, imageDataUrls) },
             ];
             content = await this.chat(retryMessages, { jsonMode: false });
             return this.parseAIResponse(content, type);
@@ -4423,8 +5682,39 @@ ${optionsText}`;
 
         async answerQuestion({ type, question, options, images = [] }) {
             const settings = this.getSettings();
-            const provider = this.resolveProviderSettings();
             const imageList = this.normalizeImageList(images);
+            let ragContext = '';
+            let systemPrefix = '';
+            let ragInfo = null;
+
+            if (settings.ragEnabled && this.questionBank?.hasItems?.()) {
+                const ragMode = settings.ragMode || 'hybrid';
+                if (ragMode === 'prefix') {
+                    if (settings.ragDirectFill) {
+                        const directCheck = await this.questionBank.search(
+                            { type, question, options, images: imageList },
+                            { ...settings, ragMode: 'lexical' },
+                            { topK: 3 }
+                        );
+                        if (directCheck?.directResult) return directCheck.directResult;
+                    }
+                    systemPrefix = this.questionBank.buildPrefixContext(settings);
+                    ragInfo = { modeUsed: 'prefix', prefixChars: systemPrefix.length, hitCount: this.questionBank.items.length, degradedReason: '' };
+                } else {
+                    const searchRes = await this.questionBank.search({ type, question, options, images: imageList }, settings);
+                    if (searchRes?.directResult) return searchRes.directResult;
+                    if (searchRes?.hits?.length) {
+                        ragContext = this.questionBank.formatRagContext(searchRes.hits, settings);
+                    }
+                    ragInfo = {
+                        modeUsed: searchRes?.modeUsed || ragMode,
+                        hitCount: searchRes?.hits?.length || 0,
+                        degradedReason: searchRes?.degradedReason || '',
+                    };
+                }
+            }
+
+            const provider = this.resolveProviderSettings();
             const mode = this.resolveImageMode(settings.imageQuestionMode);
             const hasImages = imageList.length > 0;
             let imageModeUsed = 'text';
@@ -4452,6 +5742,7 @@ ${optionsText}`;
                 options,
                 imageOcrText: ocrText,
                 imageCount: hasImages ? imageList.length : 0,
+                ragContext,
             });
 
             const shouldRunVision = hasImages && this.shouldTryVision(provider, mode);
@@ -4465,10 +5756,11 @@ ${optionsText}`;
                             throw new Error(prepared.errors.length ? prepared.errors.join('；') : '没有可发送给多模态模型的图片');
                         }
                         const result = this.resolveChoiceResult(
-                            await this.runVisionAnswer(visionPrompt, type, prepared.sources),
+                            await this.runVisionAnswer(visionPrompt, type, prepared.sources, systemPrefix),
                             optionEntries,
                             type
                         );
+                        if (ragInfo) result.ragInfo = ragInfo;
                         this.setVisionCache(provider, true, strategy);
                         result.imageModeUsed = ocrText ? `ocr+vision-${strategy}` : `vision-${strategy}`;
                         const prepareWarning = [
@@ -4501,12 +5793,14 @@ ${optionsText}`;
                 options,
                 imageOcrText: ocrText,
                 imageCount: ocrText ? imageList.length : 0,
+                ragContext,
             });
             let result = this.resolveChoiceResult(
-                await this.runTextAnswer(textPrompt, type),
+                await this.runTextAnswer(textPrompt, type, systemPrefix),
                 optionEntries,
                 type
             );
+            if (ragInfo) result.ragInfo = ragInfo;
             result.imageModeUsed = ocrText ? 'ocr' : 'text';
             if (hasImages) {
                 if (ocrText) {
@@ -4712,6 +6006,7 @@ ${optionsText}`;
                 targetOrder: 1,
                 processedOrders: [],
                 success: 0,
+                ragDirect: 0,
                 failed: 0,
                 skipped: 0,
                 lastError: '',
@@ -4763,8 +6058,9 @@ ${optionsText}`;
             }
 
             const settings = this.settingsStore.load();
-            if (!normalizeText(settings.aiApiKey) && !isLocalApiEndpoint(settings.aiApiBase)) {
-                this.report('请先在设置中填写 AI API Key，并点击“测试连接”', 'error');
+            const hasOfflineBank = Boolean(settings.ragEnabled && settings.ragDirectFill && this.aiClient?.questionBank?.hasItems?.());
+            if (!normalizeText(settings.aiApiKey) && !isLocalApiEndpoint(settings.aiApiBase) && !hasOfflineBank) {
+                this.report('请先在设置中填写 AI API Key，并点击“测试连接”（或上传本地 .md 题库并开启原题直填）', 'error');
                 return;
             }
 
@@ -4809,6 +6105,7 @@ ${optionsText}`;
         async runInlineTargets(targets) {
             this.busy = true;
             let success = 0;
+            let ragDirect = 0;
             let failed = 0;
             let skipped = 0;
             let lastError = '';
@@ -4830,6 +6127,7 @@ ${optionsText}`;
                         'active'
                     );
 
+                    let lastWasDirect = false;
                     try {
                         const liveItem = this.adapter.parseQuestion(node, Number(item.order) || index + 1) || item;
                         const images = Array.from(new Set([...(liveItem.images || []), ...(item.images || [])]));
@@ -4839,8 +6137,11 @@ ${optionsText}`;
                             options: liveItem.options?.length ? liveItem.options : item.options,
                             images,
                         });
+                        lastWasDirect = result.source === 'rag-direct';
                         if (result.imageWarning) {
                             this.report(`第 ${index + 1} 题图片提示：${result.imageWarning}`, 'active');
+                        } else if (result.ragInfo?.degradedReason && index === 0) {
+                            this.report(`题库提示：${result.ragInfo.degradedReason}`, 'active');
                         }
 
                         if (!normalizeText(result.answer)) {
@@ -4849,9 +6150,10 @@ ${optionsText}`;
                             console.warn(`[CXAE] AI答题 第${index + 1}题 未获取到答案`);
                         } else if (await this.adapter.fillQuestionAsync(node, result.answer, liveItem.type || item.type, { selectedOptions: result.selectedOptions })) {
                             success += 1;
+                            if (lastWasDirect) ragDirect += 1;
                             this.recordGeneratedAnswer(item, result, Number(item.order) || index + 1, targets.length);
                             console.log(
-                                `[CXAE] AI答题 第${index + 1}题 成功：${result.answer}（置信度 ${result.confidence}）`
+                                `[CXAE] ${lastWasDirect ? '题库直填' : 'AI答题'} 第${index + 1}题 成功：${result.answer}（置信度 ${result.confidence}）`
                             );
                         } else {
                             failed += 1;
@@ -4866,16 +6168,16 @@ ${optionsText}`;
                         console.error(`[CXAE] AI答题 第${index + 1}题 出错：`, error);
                     }
 
-                    const delay = Math.max(200, Number(settings.autoFillDelay) || 500);
+                    const delay = lastWasDirect ? 120 : Math.max(200, Number(settings.autoFillDelay) || 500);
                     if (index < targets.length - 1 && this.busy) await sleep(delay);
                 }
 
                 if (!this.busy) {
-                    this.report(`AI 答题已停止：成功 ${success} 题，失败 ${failed} 题，跳过 ${skipped} 题`, 'normal');
+                    this.report(`AI 答题已停止：成功 ${success} 题${ragDirect ? `（题库直填 ${ragDirect} 题）` : ''}，失败 ${failed} 题，跳过 ${skipped} 题`, 'normal');
                     return;
                 }
 
-                const summary = `AI 答题完成：成功 ${success} 题，失败 ${failed} 题，跳过 ${skipped} 题` +
+                const summary = `AI 答题完成：成功 ${success} 题${ragDirect ? `（题库直填 ${ragDirect} 题）` : ''}，失败 ${failed} 题，跳过 ${skipped} 题` +
                     (lastError ? `；最后错误：${lastError}` : '');
                 this.report(summary, success > 0 ? 'success' : 'error');
                 this.ui.refresh();
@@ -4957,7 +6259,7 @@ ${optionsText}`;
                     order: Number(order) || Number(item.order) || 0,
                     answer: normalizeText(result.answer),
                     selectedOptions: Array.isArray(result.selectedOptions) ? result.selectedOptions : undefined,
-                    source: 'ai-generated',
+                    source: result.source || 'ai-generated',
                     confidence: Number(result.confidence) || 0,
                     sourceUrl: location.href,
                 });
@@ -4987,7 +6289,7 @@ ${optionsText}`;
                         task.phase = 'completed';
                         task.nextOrder = order;
                         this.saveTask(task);
-                        const summary = `AI 自动翻页完成：成功 ${task.success} 题，失败 ${task.failed} 题，跳过 ${task.skipped} 题` +
+                        const summary = `AI 自动翻页完成：成功 ${task.success} 题${task.ragDirect ? `（题库直填 ${task.ragDirect} 题）` : ''}，失败 ${task.failed} 题，跳过 ${task.skipped} 题` +
                             (task.lastError ? `；最后错误：${task.lastError}` : '');
                         this.report(summary, task.success > 0 ? 'success' : 'error');
                         this.ui.refresh();
@@ -5027,6 +6329,7 @@ ${optionsText}`;
                     }
 
                     const item = { ...target.item, order };
+                    let lastWasDirect = false;
                     try {
                         const liveItem = this.adapter.parseQuestion(target.node, order) || item;
                         const images = Array.from(new Set([...(liveItem.images || []), ...(item.images || [])]));
@@ -5036,6 +6339,7 @@ ${optionsText}`;
                             options: liveItem.options?.length ? liveItem.options : item.options,
                             images,
                         });
+                        lastWasDirect = result.source === 'rag-direct';
                         if (result.imageWarning) {
                             this.report(`第 ${order} 题图片提示：${result.imageWarning}`, 'active');
                         }
@@ -5045,10 +6349,11 @@ ${optionsText}`;
                             console.warn(`[CXAE] AI自动翻页 第${order}题 未获取到答案`);
                         } else if (await this.adapter.fillQuestionAsync(target.node, result.answer, liveItem.type || item.type, { selectedOptions: result.selectedOptions })) {
                             task.success += 1;
+                            if (lastWasDirect) task.ragDirect = (Number(task.ragDirect) || 0) + 1;
                             task.lastError = '';
                             this.recordGeneratedAnswer(item, result, order, task.total);
                             console.log(
-                                `[CXAE] AI自动翻页 第${order}题 成功：${result.answer}（置信度 ${result.confidence}）`
+                                `[CXAE] ${lastWasDirect ? '题库直填' : 'AI自动翻页'} 第${order}题 成功：${result.answer}（置信度 ${result.confidence}）`
                             );
                         } else {
                             task.failed += 1;
@@ -5069,7 +6374,7 @@ ${optionsText}`;
                     this.ui.refresh();
 
                     const settings = this.settingsStore.load();
-                    const delay = Math.max(300, Number(settings.autoFillDelay) || 500);
+                    const delay = lastWasDirect ? 150 : Math.max(300, Number(settings.autoFillDelay) || 500);
                     if (this.firstPendingOrder(task) <= Number(task.total) && this.busy) await sleep(delay);
                 }
 
@@ -5173,9 +6478,10 @@ ${optionsText}`;
     }
 
     class AppUI {
-        constructor(store, settingsStore) {
+        constructor(store, settingsStore, questionBank = null) {
             this.store = store;
             this.settingsStore = settingsStore;
+            this.questionBank = questionBank;
             this.handlers = {};
             this.host = null;
             this.shadow = null;
@@ -5271,6 +6577,10 @@ ${optionsText}`;
                 .ai-status[data-tone="success"] { color: #047857; }
                 .ai-status[data-tone="error"] { color: #b91c1c; }
                 .ai-status[data-tone="active"] { color: #1d4ed8; }
+                .rag-details { margin-top: 8px; border: 1px dashed rgba(148,163,184,.55); border-radius: 10px; padding: 8px 10px; }
+                .rag-details summary { cursor: pointer; font-size: 12px; font-weight: 650; color: inherit; user-select: none; }
+                .rag-hit { margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: rgba(148,163,184,.12); border: 1px solid rgba(148,163,184,.35); font-size: 11px; line-height: 1.45; }
+                .rag-hit-meta { color: #2563eb; font-weight: 650; }
                 @media (max-width: 520px) {
                     .launcher { right: 12px; bottom: 12px; }
                     .panel { right: 12px; bottom: 76px; width: calc(100vw - 24px); max-height: calc(100vh - 92px); }
@@ -5375,6 +6685,85 @@ ${optionsText}`;
                                 <button class="button" type="button" data-study-action="stop">暂停</button>
                             </div>
                             <div class="ai-status" data-role="study-status">自动刷课控制已合并到本面板；关闭“找不到视频时跳过”后会优先尝试 AI 做测验</div>
+                        </section>
+
+                        <section class="card">
+                            <h3 class="section-title">本地题库（.md）与 RAG</h3>
+                            <div class="ai-status" data-role="rag-summary" style="margin-top: 0; margin-bottom: 8px;">未导入题库；支持脚本导出的 .md、汇总版 .md 及纯文本笔记（可多选去重合并）</div>
+                            <input type="file" data-role="rag-file-input" accept=".md,.markdown,.txt" multiple hidden>
+                            <div class="grid">
+                                <button class="button primary" type="button" data-action="rag-upload">上传 .md 题库</button>
+                                <button class="button danger" type="button" data-action="rag-clear">清空题库</button>
+                            </div>
+                            <div class="settings" style="margin-top: 10px;">
+                                <label class="setting"><span>启用题库辅助</span><span class="switch"><input type="checkbox" data-setting="ragEnabled"><span></span></span></label>
+                                <label class="setting"><span>高置信原题直填（抗乱序）</span><span class="switch"><input type="checkbox" data-setting="ragDirectFill"><span></span></span></label>
+                                <label class="setting"><span>参考上下文包含解析</span><span class="switch"><input type="checkbox" data-setting="ragIncludeAnalysis"><span></span></span></label>
+                            </div>
+                            <div style="margin-top: 8px;">
+                                <label class="input-label">阅读模式</label>
+                                <select class="input-field" data-setting="ragMode">
+                                    <option value="hybrid">混合 RAG（BM25 + 可选 Embedding，推荐）</option>
+                                    <option value="lexical">纯本地检索（仅 BM25，零网络）</option>
+                                    <option value="prefix">全文前缀（Prefix Prompt，适合小文档/笔记）</option>
+                                </select>
+                            </div>
+                            <div class="input-row" style="margin-top: 8px; margin-bottom: 4px;">
+                                <div style="flex: 1;">
+                                    <label class="input-label">参考条数 Top-K</label>
+                                    <input class="input-field" type="number" data-setting="ragTopK" min="1" max="10" placeholder="4">
+                                </div>
+                                <div style="flex: 1;">
+                                    <label class="input-label">前缀上限字符</label>
+                                    <input class="input-field" type="number" data-setting="ragPrefixMaxChars" min="4000" max="120000" step="2000" placeholder="24000">
+                                </div>
+                            </div>
+                            <details class="rag-details">
+                                <summary>Embedding 语义向量配置（可选 · Qwen）</summary>
+                                <div class="settings" style="margin-top: 8px;">
+                                    <label class="setting"><span>启用 Embedding 语义检索</span><span class="switch"><input type="checkbox" data-setting="ragEmbedEnabled"><span></span></span></label>
+                                </div>
+                                <div style="margin-top: 8px;">
+                                    <label class="input-label">Embedding 预设</label>
+                                    <select class="input-field" data-setting="ragEmbedPreset">
+                                        <option value="local-qwen3">本地 · Qwen3-Embedding-0.6B（127.0.0.1:18086）</option>
+                                        <option value="dashscope-v4">阿里百炼 · text-embedding-v4</option>
+                                        <option value="openai-small">OpenAI · text-embedding-3-small</option>
+                                        <option value="custom">自定义 /v1/embeddings</option>
+                                    </select>
+                                </div>
+                                <div style="margin-top: 6px;">
+                                    <label class="input-label">Embedding API 地址</label>
+                                    <input class="input-field" type="text" data-setting="ragEmbedApiBase" placeholder="http://127.0.0.1:18086/v1">
+                                </div>
+                                <div style="margin-top: 6px;">
+                                    <label class="input-label">Embedding API Key（本地可留空）</label>
+                                    <input class="input-field" type="password" data-setting="ragEmbedApiKey" placeholder="仅存于 GM 安全存储，不写入 localStorage">
+                                </div>
+                                <div class="input-row" style="margin-top: 6px;">
+                                    <div style="flex: 2;">
+                                        <label class="input-label">Embedding 模型</label>
+                                        <input class="input-field" type="text" data-setting="ragEmbedModel" placeholder="Qwen/Qwen3-Embedding-0.6B">
+                                    </div>
+                                    <div style="flex: 1;">
+                                        <label class="input-label">维度</label>
+                                        <input class="input-field" type="number" data-setting="ragEmbedDimensions" min="64" max="2048" step="64" placeholder="512">
+                                    </div>
+                                </div>
+                                <div class="grid" style="margin-top: 4px;">
+                                    <button class="btn-sm" type="button" data-action="rag-reindex">构建/更新向量索引</button>
+                                    <button class="btn-sm" type="button" data-action="rag-test-embed">测试 Embedding</button>
+                                </div>
+                            </details>
+                            <details class="rag-details">
+                                <summary>快速查题调试</summary>
+                                <div class="input-row" style="margin-top: 8px; margin-bottom: 4px;">
+                                    <input class="input-field" type="text" data-role="rag-probe-input" placeholder="粘贴题干测试检索命中…">
+                                    <button class="btn-sm" type="button" data-action="rag-probe">查题</button>
+                                </div>
+                                <div data-role="rag-probe-results"></div>
+                            </details>
+                            <div class="ai-status" data-role="rag-status">原题完全一致且无否定词/数值/术语差异时才会直填，其余仅作参考交由 AI 核对</div>
                         </section>
 
                         <section class="card">
@@ -5603,6 +6992,89 @@ ${optionsText}`;
             this.syncModelSelectFromInput(currentModel);
         }
 
+        getEmbedProviderPreset(id) {
+            const presets = {
+                'local-qwen3': { apiBase: 'http://127.0.0.1:18086/v1', model: 'Qwen/Qwen3-Embedding-0.6B', dimensions: 512 },
+                'dashscope-v4': { apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'text-embedding-v4', dimensions: 1024 },
+                'openai-small': { apiBase: 'https://api.openai.com/v1', model: 'text-embedding-3-small', dimensions: 512 },
+            };
+            return presets[id] || null;
+        }
+
+        applyEmbedProviderPreset(id) {
+            const preset = this.getEmbedProviderPreset(id);
+            const settings = this.settingsStore.load();
+            settings.ragEmbedPreset = id || 'custom';
+            if (preset) {
+                settings.ragEmbedApiBase = preset.apiBase;
+                settings.ragEmbedModel = preset.model;
+                settings.ragEmbedDimensions = preset.dimensions;
+            }
+            this.settingsStore.save(settings);
+            this.applySettings();
+            if (preset) {
+                this.setRagStatus(`已套用 Embedding 预设：${preset.model}（维度 ${preset.dimensions}）`, 'active');
+            }
+        }
+
+        setRagStatus(message, tone = 'normal') {
+            const node = this.$('[data-role="rag-status"]');
+            if (!node) return;
+            node.textContent = message;
+            node.dataset.tone = tone;
+        }
+
+        updateRagStatus(settingsOverride = null) {
+            const summaryNode = this.$('[data-role="rag-summary"]');
+            if (!summaryNode || !this.questionBank) return;
+            const settings = settingsOverride || this.settingsStore.load();
+            const stats = this.questionBank.getStats(settings);
+            if (!stats.total) {
+                summaryNode.textContent = '未导入题库；支持脚本导出的 .md、汇总版 .md 及纯文本笔记（可多选去重合并）';
+                return;
+            }
+            const parts = [`已导入 ${stats.files} 个文件`];
+            if (stats.questions) parts.push(`${stats.questions} 题（有答案 ${stats.answered}${stats.verified ? `，官方已核 ${stats.verified}` : ''}）`);
+            if (stats.notes) parts.push(`${stats.notes} 段笔记`);
+            if (settings.ragEmbedEnabled) {
+                parts.push(`向量 ${stats.indexed}/${stats.total}（${stats.vectorStorageMode}）`);
+            }
+            summaryNode.textContent = parts.join(' · ');
+        }
+
+        renderRagProbeResults(res) {
+            const box = this.$('[data-role="rag-probe-results"]');
+            if (!box) return;
+            box.textContent = '';
+            if (!res?.hits?.length) {
+                const empty = document.createElement('div');
+                empty.className = 'ai-status';
+                empty.textContent = '未检索到相关条目。';
+                box.appendChild(empty);
+                return;
+            }
+            res.hits.slice(0, 3).forEach((hit, idx) => {
+                const card = document.createElement('div');
+                card.className = 'rag-hit';
+                const meta = document.createElement('div');
+                meta.className = 'rag-hit-meta';
+                const vecText = hit.vectorScore !== null ? ` · 语义 ${hit.vectorScore.toFixed(3)}` : '';
+                const directText = hit.directEligible ? ' · 可直填' : (hit.directRejectReason ? ` · ${hit.directRejectReason}` : '');
+                meta.textContent = `#${idx + 1} [${hit.entry.type || '笔记'}] BM25 ${hit.bm25.toFixed(1)} · 相似度 ${hit.editSim.toFixed(2)}${vecText}${directText}`;
+                const stem = document.createElement('div');
+                stem.textContent = (hit.entry.kind === 'note' ? hit.entry.noteText : hit.entry.question || '').slice(0, 90);
+                card.appendChild(meta);
+                card.appendChild(stem);
+                if (hit.entry.answerNormalized) {
+                    const ans = document.createElement('div');
+                    ans.style.color = '#059669';
+                    ans.textContent = `答案：${hit.entry.answerRaw || hit.entry.answerNormalized}`;
+                    card.appendChild(ans);
+                }
+                box.appendChild(card);
+            });
+        }
+
         markPresetCustomForManualEdit(key) {
             if (!['aiApiBase', 'aiApiProtocol'].includes(key)) return;
             const settings = this.settingsStore.load();
@@ -5643,12 +7115,24 @@ ${optionsText}`;
                         this.applyProviderPreset(input.value);
                         return;
                     }
+                    if (key === 'ragEmbedPreset') {
+                        this.applyEmbedProviderPreset(input.value);
+                        return;
+                    }
+                    if (key === 'ragEmbedApiBase' && settings.ragEmbedPreset && settings.ragEmbedPreset !== 'custom') {
+                        settings.ragEmbedPreset = 'custom';
+                        this.settingsStore.save(settings);
+                        const ep = this.$('[data-setting="ragEmbedPreset"]');
+                        if (ep) ep.value = 'custom';
+                    }
                     this.markPresetCustomForManualEdit(key);
                     this.updateProviderNote();
                     if (key === 'aiApiBase' || key === 'aiApiProtocol') {
                         this.updateModelOptions();
                     } else if (key === 'aiModel') {
                         this.syncModelSelectFromInput(input.value);
+                    } else if (key.startsWith('rag')) {
+                        this.updateRagStatus(settings);
                     }
                     this.handlers.settings?.(settings);
                 });
@@ -5696,6 +7180,23 @@ ${optionsText}`;
                     this.handlers.settings?.(settings);
                 });
             }
+            const ragFileInput = this.$('[data-role="rag-file-input"]');
+            if (ragFileInput) {
+                ragFileInput.addEventListener('change', async () => {
+                    const files = Array.from(ragFileInput.files || []);
+                    ragFileInput.value = '';
+                    if (!files.length) return;
+                    const entries = [];
+                    for (const file of files) {
+                        try {
+                            entries.push({ name: file.name, text: await file.text() });
+                        } catch (error) {
+                            this.setRagStatus(`读取文件 ${file.name} 失败：${error?.message || error}`, 'error');
+                        }
+                    }
+                    if (entries.length) this.handlers['rag-files']?.(entries);
+                });
+            }
             this.bindStudyControls();
         }
 
@@ -5713,7 +7214,7 @@ ${optionsText}`;
                     const value = input.value;
                     // 点击按钮时先同步当前输入框。API Key 字段若为空，不在这里删除已有 Key，
                     // 避免密码框被浏览器/脚本管理器清空显示值时误删配置。用户手动清空仍会由 change/blur 保存。
-                    if (key === 'aiApiKey' && !value && settings.aiApiKey) return;
+                    if ((key === 'aiApiKey' || key === 'ragEmbedApiKey') && !value && settings[key]) return;
                     settings[key] = value;
                 }
             });
@@ -5843,6 +7344,7 @@ ${optionsText}`;
             });
             this.updateProviderNote();
             this.updateModelOptions(settings);
+            this.updateRagStatus(settings);
             this.applyStudySettings();
         }
 
@@ -6574,8 +8076,9 @@ ${optionsText}`;
     const adapter = new ChaoxingAdapter();
     const settingsStore = new SettingsStore();
     const store = new SessionStore(adapter);
-    const ui = new AppUI(store, settingsStore);
-    const aiClient = new AIClient(settingsStore);
+    const questionBank = new QuestionBankEngine();
+    const ui = new AppUI(store, settingsStore, questionBank);
+    const aiClient = new AIClient(settingsStore, questionBank);
     const autoFiller = new AutoFiller(adapter, store, ui, aiClient, settingsStore);
     const collector = new Collector(adapter, store, settingsStore, ui);
     const exporter = new Exporter(store, settingsStore);
@@ -6626,6 +8129,82 @@ ${optionsText}`;
         }
     }
 
+    async function handleRagFiles(entries) {
+        ui.setRagStatus(`正在解析并导入 ${entries.length} 个文件…`, 'active');
+        try {
+            const summary = await questionBank.importFiles(entries);
+            const settings = settingsStore.load();
+            ui.updateRagStatus(settings);
+            ui.setRagStatus(
+                `导入完成：新增 ${summary.added}，更新 ${summary.updated}，去重跳过 ${summary.skippedDup}（共 ${summary.totalItems} 条）`,
+                'success'
+            );
+            if (settings.ragEmbedEnabled && summary.totalItems > 0 && (summary.added > 0 || summary.updated > 0)) {
+                await handleRagReindex(false);
+            }
+        } catch (error) {
+            ui.setRagStatus(`导入题库失败：${error?.message || error}`, 'error');
+        }
+    }
+
+    async function handleRagClear() {
+        await questionBank.clear();
+        ui.updateRagStatus();
+        ui.renderRagProbeResults({ hits: [] });
+        ui.setRagStatus('已清空本地题库与向量缓存', 'normal');
+    }
+
+    async function handleRagReindex(force = false) {
+        const settings = settingsStore.load();
+        if (!questionBank.hasItems()) {
+            ui.setRagStatus('请先上传 .md 题库再构建向量索引', 'error');
+            return;
+        }
+        ui.setRagStatus('正在构建 Embedding 向量索引…', 'active');
+        try {
+            const res = await questionBank.indexEmbeddings(settings, {
+                force,
+                onProgress: (done, todo, cached) => {
+                    ui.setRagStatus(`正在向量化：${done} / ${todo}（已复用缓存 ${cached}）…`, 'active');
+                },
+            });
+            ui.updateRagStatus(settings);
+            ui.setRagStatus(`向量索引完成：新计算 ${res.embedded} 条，复用缓存 ${res.cached} 条（共 ${res.total} 条）`, 'success');
+        } catch (error) {
+            ui.setRagStatus(`向量索引失败：${error?.message || error}（答题时仍可使用本地 BM25）`, 'error');
+        }
+    }
+
+    async function handleRagTestEmbed() {
+        const settings = settingsStore.load();
+        ui.setRagStatus('正在测试 Embedding 接口…', 'active');
+        try {
+            const res = await questionBank.testEmbedding(settings);
+            ui.setRagStatus(`Embedding 测试成功：维度 ${res.dimensions}，耗时 ${res.elapsedMs}ms`, 'success');
+        } catch (error) {
+            ui.setRagStatus(`Embedding 测试失败：${error?.message || error}`, 'error');
+        }
+    }
+
+    async function handleRagProbe() {
+        const input = ui.$('[data-role="rag-probe-input"]');
+        const q = normalizeText(input?.value || '');
+        if (!q) {
+            ui.setRagStatus('请先输入或粘贴题干再点查题', 'error');
+            return;
+        }
+        const settings = settingsStore.load();
+        ui.setRagStatus('正在检索题库…', 'active');
+        try {
+            const res = await questionBank.search({ question: q }, { ...settings, ragDirectFill: false }, { topK: 3 });
+            ui.renderRagProbeResults(res);
+            const note = res.degradedReason ? `（${res.degradedReason}）` : '';
+            ui.setRagStatus(`检索完成：模式 ${res.modeUsed}，命中 ${res.hits.length} 条${note}`, 'success');
+        } catch (error) {
+            ui.setRagStatus(`查题失败：${error?.message || error}`, 'error');
+        }
+    }
+
     async function handleTestVision() {
         ui.setAiStatus('正在测试模型是否接受图片输入…', 'active');
         try {
@@ -6655,7 +8234,14 @@ ${optionsText}`;
         ui.on('fetch-models', () => handleFetchModels());
         ui.on('test-ai', () => handleTestAi());
         ui.on('test-vision', () => handleTestVision());
+        ui.on('rag-upload', () => ui.$('[data-role="rag-file-input"]')?.click());
+        ui.on('rag-files', entries => handleRagFiles(entries));
+        ui.on('rag-clear', () => handleRagClear());
+        ui.on('rag-reindex', () => handleRagReindex(false));
+        ui.on('rag-test-embed', () => handleRagTestEmbed());
+        ui.on('rag-probe', () => handleRagProbe());
         ui.on('settings', () => ui.refresh());
+        questionBank.init().then(() => ui.updateRagStatus());
         collector.autoResume();
         autoFiller.autoResume();
         return true;
@@ -6699,6 +8285,7 @@ ${optionsText}`;
             store,
             ui,
             aiClient,
+            questionBank,
             settingsStore,
             autoFiller,
             collector,
@@ -6738,7 +8325,7 @@ ${optionsText}`;
     const MODULE = Object.freeze({
         id: 'cx-study-autoplayer',
         name: '学习通超级工具·自动刷课',
-        version: '1.6.0',
+        version: '1.7.0',
         settingsKey: 'CX_STUDY_AUTOPLAYER_SETTINGS',
     });
 

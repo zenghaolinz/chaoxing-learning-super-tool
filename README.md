@@ -18,6 +18,7 @@
 - **长卷同页采集**：一次解析当前页面已经加载的全部题目；
 - **随堂练习采集**：直接读取随堂练习页面已经加载的 `questionList` 数据；
 - **AI 自动答题**：调用 DeepSeek 等 OpenAI 兼容 API 或 Claude 官方 `/messages` 生成答案并自动回填（支持自动翻页）；
+- **本地 `.md` 题库与混合 RAG**：支持上传多份 `.md` 题库/笔记并去重合并，提供「混合 RAG（BM25 + 可选 Embedding）」「纯本地 BM25」「全文前缀（Prefix Prompt）」三种模式，以及带安全阀的高置信原题抗乱序直填；
 - **多服务商预设**：一键套用 Agnes / 百炼 / 火山方舟 / 混元 / 智谱 / Kimi / MiniMax / OpenAI / Claude / OpenRouter 等配置；
 - **图片题处理**：自动 / 仅文字 / OCR / 多模态识图 / OCR+多模态，图片默认 Base64 发送避免超星图片 403；
 - **已采集答案回填**：将之前采集到的正确答案自动填入当前页面对应题目；
@@ -153,6 +154,102 @@ AI 功能需要以下额外权限：
 - `unsafeWindow`：访问页面上下文；
 - `@connect api.deepseek.com` / `@connect 127.0.0.1` / `@connect localhost` / `@connect *`：允许连接云端与本地 AI API 服务。
 
+## 本地题库（.md）与 RAG 环境搭建
+
+从 **v1.7.0** 起，浮窗新增 **「本地题库（.md）与 RAG」** 卡片。你可以直接上传 Markdown 格式的题库或课程笔记，让脚本在作答时先查题库再调用 AI。
+
+### 1. 支持的 `.md` 格式
+
+- **脚本导出的 `.md`**：直接上传本脚本「导出 Markdown」生成的文件（兼容重复题号、多行题干、多行选项、多行加粗填空答案；`未获取` 会自动忽略为无答案）。
+- **整理汇总版 `.md`**：支持按大题分区（如 `## 一、单选题` / `## 二、填空题` / `## 三、判断题`）、`### 1. 题干`、`- **答案**：**B**（B. 选项正文） \`【官方已核】\``、`- **解析**：...`；`## 说明`、`## 目录` 等非题干章节会自动跳过。
+- **纯文本笔记 `.md`**：若文件未解析出结构化试题，会自动按标题/段落切分为约 700 字的笔记块供 RAG 检索（不会触发直填）。
+- 支持**一次多选或分批导入**，按归一化题干与题型自动去重，并优先保留「官方已核 > 有答案 > 解析更完整」的条目。
+
+### 2. 三种阅读模式与抗乱序直填
+
+| 模式 | 原理 | 适用场景 | 额外依赖 |
+|---|---|---|---|
+| **混合 RAG（默认推荐）** | `BM25 + 字符 2-gram` 与 `Embedding` 向量经 **RRF** 融合取 Top-K；Embedding 不可用时自动降级为纯 BM25 | 百题以上题库，兼顾原题/术语精确匹配与改写语义召回 | 可选（不开启时等同纯本地 BM25） |
+| **纯本地检索（lexical）** | 仅 `BM25 + 字符 2-gram` 检索 Top-K | 原题复现为主、追求零延迟/完全离线 | 无 |
+| **全文前缀（prefix）** | 将题库/笔记固定拼在 `system` 消息前缀（默认上限 `24000` 字符，可调至 `120000`） | 几十题小文档或连贯教材笔记，配合本地引擎 / 云端 Prompt Cache 复用 KV Cache | 无 |
+
+**高置信原题直填（安全阀）**：
+- 开启「高置信原题直填（抗乱序）」后，仅当归一化题干完全一致（或选择题在选项 100% 重合且无安全差异下极高相似）且题型兼容时才直接回填，**命中时即使未配置远端 AI API Key 也可离线作答**。
+- 选择题严格按**答案选项文字内容**匹配当前页面选项，不受选项乱序影响。
+- 遇到否定词/极性词差异（如 `能/不能`、`不/非/无/未`）、数值或比较符差异（如 `>1.8` / `<1.6`）、ASCII 术语差异（如 `DNA/RNA`）、单字差异（如 `转染/转导`）、跨题型、含 `[图片]` 选项或含 `或` 的多别名填空时，**一律拦截不直填**，安全转交 AI 并附上 Top-K 参考题与解析独立核对。
+
+### 3. 本地 RAG（Embedding）环境搭建
+
+如果只用**原题直填 + 纯本地 BM25 检索**，无需安装任何 Python/模型，直接上传 `.md` 即可使用。若希望提升**语义改写题**的召回率，可按需选择以下任一方案启用 Embedding：
+
+#### 方案 A：使用仓库自带的 `embedding-server`（推荐 · `Qwen/Qwen3-Embedding-0.6B`）
+
+> 提示：`PolyStrata` 等纯对话推理引擎暂未暴露 `/v1/embeddings` 文本向量接口，因此本仓库在 `embedding-server/` 提供了一个轻量 OpenAI 兼容向量服务，默认监听 `http://127.0.0.1:18086/v1/embeddings`。
+> 为避免与本地主模型（例如 `PolyStrata`）抢占 8 GB 等中小显存，`embedding-server` 默认使用 **CPU `float32`（0 显存占用）**，支持 MRL 维度裁剪（默认输出 `512` 维）与 CORS。
+
+1. **前置准备**：克隆本仓库，并安装 [uv](https://docs.astral.sh/uv/)（Windows 可在 PowerShell 运行 `winget install --id=astral-sh.uv -e`）或准备 Python 3.11+。
+2. **Windows 一键启动**：双击或运行 `embedding-server\start_qwen3_embedding.bat`：
+   - 首次运行会自动在 `embedding-server\.venv` 安装 CPU 版 PyTorch 与 `sentence-transformers`，并下载 `Qwen/Qwen3-Embedding-0.6B`（约 1.2 GB）到 `embedding-server\.cache`。
+   - 国内网络若拉取 Hugging Face 较慢，可先在 PowerShell 设置镜像后再运行：
+     ```powershell
+     $env:HF_ENDPOINT = "https://hf-mirror.com"
+     .\embedding-server\start_qwen3_embedding.bat
+     ```
+   - 后续完全离线启动可先设置 `$env:HF_HUB_OFFLINE = "1"`（CMD 下用 `set HF_HUB_OFFLINE=1`）。
+3. **macOS / Linux 或手动启动**：
+   ```sh
+   cd embedding-server
+   uv venv .venv --python 3.12
+   uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu
+   uv pip install --python .venv/bin/python "sentence-transformers>=4.1.0" "transformers>=4.51.0" "numpy>=1.26.0"
+   .venv/bin/python server.py --host 127.0.0.1 --port 18086 --model Qwen/Qwen3-Embedding-0.6B --device cpu
+   ```
+4. **常用环境变量与可选 GPU**：
+   - `EMBED_PORT`：修改监听端口（默认 `18086`）。
+   - `EMBED_MODEL`：切换模型（默认 `Qwen/Qwen3-Embedding-0.6B`，显存/内存充足且需更强语义理解时可换 `Qwen/Qwen3-Embedding-4B`）。
+   - `EMBED_DEVICE`：默认 `cpu`；当前 `.venv` 默认安装的是 CPU 版 PyTorch，如需改用 GPU，需先在 `.venv` 中换装对应 CUDA 版本的 PyTorch 再设置 `EMBED_DEVICE=cuda`。
+5. **验证服务可用**：
+   ```sh
+   curl http://127.0.0.1:18086/health
+   curl http://127.0.0.1:18086/v1/models
+   ```
+   返回 `"status": "ok"` 及 `Qwen/Qwen3-Embedding-0.6B` 即表示就绪。
+
+#### 方案 B：使用 Ollama 等其他本地 `/v1/embeddings` 服务
+
+若本机已安装 Ollama，可直接拉取并复用其 OpenAI 兼容接口：
+
+```sh
+ollama pull qwen3-embedding:0.6b
+```
+
+然后在脚本 Embedding 配置中选择「自定义」，API 地址填 `http://127.0.0.1:11434/v1`，模型填 `qwen3-embedding:0.6b`，API Key 留空。
+
+#### 方案 C：使用云端 Embedding API（零本地部署）
+
+不想在本地启动服务时，可直接在脚本 Embedding 预设中选择：
+- **阿里百炼 · `text-embedding-v4`**：地址 `https://dashscope.aliyuncs.com/compatible-mode/v1`（默认 1024 维，支持 MRL 调为 512 维节省缓存空间）。
+- **OpenAI · `text-embedding-3-small`**：地址 `https://api.openai.com/v1`（默认 512 维）。
+
+### 4. 在油猴脚本中启用与建索引
+
+1. 打开超星页面右下角「答」按钮，进入 **「本地题库（.md）与 RAG」** 卡片，点击 **「上传 .md 题库」**。
+2. 展开 **「Embedding 语义向量配置（可选 · Qwen）」**，打开 **「启用 Embedding 语义检索」** 并选择对应预设（云端需填入 API Key，本地留空）。
+3. 点击 **「测试 Embedding」** 确认返回正常维度与耗时（首次访问 `127.0.0.1` 时如 Tampermonkey 弹出跨域确认请选择允许）。
+4. 点击 **「构建/更新向量索引」**。向量按题目内容哈希增量缓存，后续追加新题只会计算新增部分。
+5. 可展开 **「快速查题调试」** 粘贴一道题干，查看 BM25 / 语义相似度与是否触发直填及拦截原因。
+
+### 5. 本地交互式调试台（无需登录超星）
+
+仓库内置了零外部依赖的调试台，直接加载 `chaoxing-learning-super-tool.user.js` 内真实的 `QuestionBankEngine`：
+
+```sh
+npm run playground
+# 或 Windows 双击 debug\start_playground.bat
+```
+
+浏览器打开 `http://127.0.0.1:18087/` 即可上传 `.md`（也可把调试题库放在被 `.gitignore` 忽略的 `samples/` 目录后点「加载样本题库」），对比乱序原题、1 字陷阱与改写题的检索得分和最终 Prompt，并可直接发送到本地 PolyStrata（`127.0.0.1:18085`）试答。
+
 ## 自动刷课使用方法
 
 1. 进入课程学习页（`/mycourse/studentstudy`）；
@@ -284,7 +381,8 @@ Tampermonkey 应自动打开安装页面。点击"安装"后刷新超星页面�
 - 采集进度保存在浏览器本地；
 - 导出文件在浏览器本地生成；
 - 脚本不需要账号密码或 Cookie；
-- AI 功能需要自行提供 API Key，Key 通过 `GM_setValue` 存储在本地，不会上传或外传；
+- AI 功能需要自行提供 API Key，Key 通过 `GM_setValue` 存储在本地，不会上传或外传（`Embedding API Key` 同样仅存 `GM_setValue('CXAE_RAG_EMBED_API_KEY')`，不写入 `localStorage`）；
+- 上传的 `.md` 题库仅保存在本地浏览器：`GM_setValue`（跨 `mooc1` / `mooc2-ans` / `mobilelearn` 子域共享）与 `IndexedDB`；向量采用 Base64 `Float32Array`，总大小 ≤ 4 MB 时同步镜像 `GM_setValue` 与 `IndexedDB`，超出 4 MB 时仅存于当前域名 `IndexedDB`；
 - AI 答题请求仅发送到你配置的 API 地址；
 - Excel 导出使用 SheetJS 0.18.5，Markdown 和 JSON 不依赖外部组件。
 
@@ -359,9 +457,23 @@ Markdown 和 JSON 可以作为备用。
 ```text
 chaoxing-learning-super-tool/
 ├── chaoxing-learning-super-tool.user.js
+├── embedding-server/
+│   ├── server.py
+│   ├── pyproject.toml
+│   └── start_qwen3_embedding.bat
+├── debug/
+│   ├── playground.html
+│   ├── serve_playground.mjs
+│   └── start_playground.bat
+├── tests/
+│   ├── collector.test.cjs
+│   ├── ai-config.test.cjs
+│   └── rag-bank.test.cjs
 ├── README.md
 ├── README-image-ai.md
 ├── CHANGELOG.md
+├── package.json
+├── package-lock.json
 ├── LICENSE
 └── .gitignore
 ```
@@ -374,6 +486,7 @@ chaoxing-learning-super-tool/
 - `SessionStore`：按试卷或活动保存进度；
 - `Collector`：处理采集模式；
 - `Exporter`：生成 Excel、Markdown 和 JSON；
+- `QuestionBankEngine`：解析 `.md` 题库/笔记、去重缓存、BM25 + Embedding 混合检索与安全直填；
 - `AIClient`：调用 AI API 生成答案；
 - `AutoFiller`：匹配题目并自动回填答案；
 - `AppUI`：使用 Shadow DOM 构建操作面板。
@@ -405,7 +518,7 @@ npm run check
 npm test
 ```
 
-测试使用合成页面和模拟响应，覆盖答案页选项字母、后台并发、暂停、错误停止、续采和逐题等待优化，不包含账号或登录参数。
+测试全部使用合成页面、合成 `.md` 样本和模拟响应，覆盖答案页选项字母、后台并发、暂停、错误停止、续采、逐题等待优化、AI 服务商模型列表与兼容参数，以及 `.md` 题库解析、去重、抗乱序直填、安全阀、Embedding 缓存与降级，不包含账号、登录参数或真实试卷文件（`samples/` 已加入 `.gitignore`）。
 
 ## 免责声明
 
