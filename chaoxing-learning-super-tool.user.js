@@ -3583,7 +3583,7 @@
             let body = raw
                 .replace(/^[-*]\s*/, '')
                 .replace(/^\*{0,2}\s*(?:正确|正確|参考|參考|标准|標準|最终)?\s*答案\s*\*{0,2}\s*[:：]\s*/i, '')
-                .replace(/`?\s*【\s*官方已核\s*】\s*`?/g, '')
+                .replace(/\s*(?:`\s*【\s*官方已核\s*】\s*`|【\s*官方已核\s*】)\s*/g, ' ')
                 .replace(/\*{2}\s*$/, '')
                 .trim();
 
@@ -3615,27 +3615,46 @@
 
             if (type === '填空题') {
                 const cleaned = primary.replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
+                const literalTokens = [];
+                const masked = cleaned.replace(/`([^`\n]+)`/g, (match, inner) => {
+                    if (!inner.trim()) return match;
+                    const token = `\uE000LIT${literalTokens.length}\uE001`;
+                    literalTokens.push(inner.trim());
+                    return token;
+                });
                 let parts = [];
-                if (/\(\s*\d+\s*\)|（\s*\d+\s*）/.test(cleaned)) {
-                    parts = cleaned
+                if (/\(\s*\d+\s*\)|（\s*\d+\s*）/.test(masked)) {
+                    parts = masked
                         .split(/\s*[;；]?\s*(?:\(\s*\d+\s*\)|（\s*\d+\s*）)\s*/)
                         .map(p => p.replace(/^[;；、,，\s]+|[;；、,，\s]+$/g, '').trim())
                         .filter(Boolean);
-                } else if (/\|/.test(cleaned)) {
-                    parts = cleaned.split(/\s*\|\s*/).map(p => p.trim()).filter(Boolean);
-                } else if (/[;；]/.test(cleaned)) {
-                    parts = cleaned.split(/\s*[;；]\s*/).map(p => p.trim()).filter(Boolean);
-                } else if (cleaned) {
-                    parts = [cleaned];
+                } else if (/\|/.test(masked)) {
+                    parts = masked.split(/\s*\|\s*/).map(p => p.trim()).filter(Boolean);
+                } else if (/[;；]/.test(masked)) {
+                    parts = masked.split(/\s*[;；]\s*/).map(p => p.trim()).filter(Boolean);
+                } else if (masked) {
+                    parts = [masked];
                 }
-                const blankAmbiguous = parts.some(p => /（\s*或|或\s*|\(\s*或|\s\/\s/.test(p));
-                const normalizedParts = parts.map(p => p.replace(/[（(][^）)]*(?:或|\/)[^）)]*[）)]/g, '').trim() || p);
+                let blankAmbiguous = false;
+                const blankLiterals = [];
+                const normalizedParts = parts.map(rawPart => {
+                    const litMatch = rawPart.match(/^\uE000LIT(\d+)\uE001$/);
+                    if (litMatch) {
+                        blankLiterals.push(true);
+                        return literalTokens[Number(litMatch[1])];
+                    }
+                    const restored = rawPart.replace(/\uE000LIT(\d+)\uE001/g, (_, idx) => literalTokens[Number(idx)]);
+                    if (/（\s*或|或\s*|\(\s*或|\s\/\s/.test(restored)) blankAmbiguous = true;
+                    blankLiterals.push(false);
+                    return restored.replace(/[（(][^）)]*(?:或|\/)[^）)]*[）)]/g, '').trim() || restored;
+                });
                 return {
                     answerRaw: plainFull,
                     answerNormalized: normalizedParts.join(' | '),
                     answerLetters: [],
                     answerTexts: normalizedParts,
                     blankAnswers: normalizedParts,
+                    blankLiterals,
                     blankAmbiguous,
                     verified,
                 };
@@ -4530,9 +4549,12 @@
                     lines.push(`原选项：${e.options.map(o => `${o.letter}.${o.text}`).join(' / ')}`);
                 }
                 if (e.answerNormalized) {
-                    const ansText = e.answerTexts?.length && (e.type === '单选题' || e.type === '多选题')
+                    let ansText = e.answerTexts?.length && (e.type === '单选题' || e.type === '多选题')
                         ? `${e.answerTexts.join('；')}（原卷字母：${e.answerLetters.join(',')}，请勿直接照抄字母，务必按文字匹配当前页面选项）`
                         : (e.answerRaw || e.answerNormalized);
+                    if (e.type === '填空题' && Array.isArray(e.blankLiterals) && e.blankLiterals.some(Boolean)) {
+                        ansText += '（用反引号 `...` 框起的空必须逐字原样写全，不要拆分或改写其中的“或”字或括号，也不要输出反引号本身）';
+                    }
                     lines.push(`参考答案：${ansText}`);
                 }
                 if (includeAnalysis && e.analysis) {
@@ -4553,7 +4575,7 @@
             if (!this.items.length) return '';
             const maxChars = Math.max(4000, Math.min(120000, Number(settings.ragPrefixMaxChars) || 24000));
             const includeAnalysis = settings.ragIncludeAnalysis !== false;
-            const header = '以下是用户导入的完整参考题库/笔记（请利用它们辅助作答，但注意：① 若考题与题库有一字之差，如否定词、数值、符号或相近术语，务必以当前考题为准独立判断；② 网考选项可能乱序，务必按答案文字内容匹配当前页面选项字母）：\n\n';
+            const header = '以下是用户导入的完整参考题库/笔记（请利用它们辅助作答，但注意：① 若考题与题库有一字之差，如否定词、数值、符号或相近术语，务必以当前考题为准独立判断；② 网考选项可能乱序，务必按答案文字内容匹配当前页面选项字母；③ 填空题答案中用反引号 `...` 框起的内容必须逐字原样写全，不含反引号，切勿拆分其中的“或”字）：\n\n';
             let body = '';
             const rawCombined = this.files.map(f => f.rawText || '').filter(Boolean).join('\n\n---\n\n');
             if (rawCombined && rawCombined.length + header.length <= maxChars) {
@@ -4569,7 +4591,9 @@
                     } else {
                         const ans = e.answerTexts?.length && (e.type === '单选题' || e.type === '多选题')
                             ? e.answerTexts.join('；')
-                            : (e.answerNormalized || '无答案');
+                            : (e.type === '填空题' && e.blankAnswers?.length && e.blankLiterals?.some(Boolean)
+                                ? e.blankAnswers.map((v, idx) => (e.blankLiterals[idx] ? `\`${v}\`` : v)).join(' | ')
+                                : (e.answerNormalized || '无答案'));
                         entryText = `${i + 1}. [${e.type || '题'}] ${e.question} => ${ans}${includeAnalysis && e.analysis ? `（${e.analysis.slice(0, 120)}）` : ''}`;
                     }
                     if (used + entryText.length + 1 > maxChars) {

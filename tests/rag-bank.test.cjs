@@ -394,3 +394,57 @@ test('AIClient supports offline direct-fill, prefix mode KV cache stability, gra
     assert.equal(degraded.ragInfo.modeUsed, 'lexical');
     assert.ok(degraded.ragInfo.degradedReason.includes('回退纯 BM25'));
 });
+
+test('blank answers wrapped in backticks bypass ambiguity guard for verbatim direct-fill while unwrapped alternatives stay guarded', async () => {
+    const { QuestionBankEngine } = createHarness();
+    const md = [
+        '## 填空题',
+        '### 1. 必须整串填写的质粒类型：____型和____型。',
+        '**答案**：`严紧或严谨`；松弛 【官方已核】',
+        '### 2. 单空且紧邻官方已核标记：____。',
+        '**答案**：`严紧或严谨` 【官方已核】',
+        '### 3. 含括号斜杠分号的整串原样填空：____、____、____。',
+        '**答案**：(1) `超螺旋（或共价闭合环）`；(2) `A / B`；(3) `X；Y` `【官方已核】`',
+        '### 4. 允许二选一的未加框填空：____型和____型。',
+        '**答案**：严紧或严谨；松弛 【官方已核】',
+        '### 5. 一空锁定原样、另一空仍为多别名：____和____。',
+        '**答案**：`严紧或严谨`；松弛或高拷贝 【官方已核】',
+    ].join('\n');
+
+    const bank = new QuestionBankEngine();
+    await bank.importFiles([{ name: 'verbatim.md', text: md }]);
+    assert.equal(bank.items.length, 5);
+
+    const [q1, q2, q3, q4, q5] = bank.items;
+    assert.equal(q1.verified, true);
+    assert.equal(q1.blankAmbiguous, false);
+    assert.deepEqual(Array.from(q1.blankAnswers), ['严紧或严谨', '松弛']);
+    assert.deepEqual(Array.from(q1.blankLiterals), [true, false]);
+
+    assert.equal(q2.verified, true);
+    assert.equal(q2.blankAmbiguous, false);
+    assert.deepEqual(Array.from(q2.blankAnswers), ['严紧或严谨']);
+
+    assert.equal(q3.verified, true);
+    assert.equal(q3.blankAmbiguous, false);
+    assert.deepEqual(Array.from(q3.blankAnswers), ['超螺旋（或共价闭合环）', 'A / B', 'X；Y']);
+
+    assert.equal(q4.blankAmbiguous, true);
+    assert.equal(q5.blankAmbiguous, true);
+    assert.equal(q5.blankAnswers[0], '严紧或严谨');
+
+    const r1 = await bank.search({ type: '填空题', question: '必须整串填写的质粒类型：____型和____型。' }, { ragMode: 'lexical', ragDirectFill: true });
+    assert.equal(r1.directResult?.source, 'rag-direct');
+    assert.equal(r1.directResult?.answer, '严紧或严谨 | 松弛');
+
+    const r2 = await bank.search({ type: '填空题', question: '单空且紧邻官方已核标记：____。' }, { ragMode: 'lexical', ragDirectFill: true });
+    assert.equal(r2.directResult?.answer, '严紧或严谨');
+
+    const r4 = await bank.search({ type: '填空题', question: '允许二选一的未加框填空：____型和____型。' }, { ragMode: 'lexical', ragDirectFill: true });
+    assert.equal(r4.directResult, null);
+
+    const r5 = await bank.search({ type: '填空题', question: '一空锁定原样、另一空仍为多别名：____和____。' }, { ragMode: 'lexical', ragDirectFill: true });
+    assert.equal(r5.directResult, null);
+    const ctx5 = bank.formatRagContext(r5.hits, {});
+    assert.ok(ctx5.includes('逐字原样写全'));
+});

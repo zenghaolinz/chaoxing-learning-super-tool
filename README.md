@@ -177,6 +177,8 @@ AI 功能需要以下额外权限：
 - 开启「高置信原题直填（抗乱序）」后，仅当归一化题干完全一致（或选择题在选项 100% 重合且无安全差异下极高相似）且题型兼容时才直接回填，**命中时即使未配置远端 AI API Key 也可离线作答**。
 - 选择题严格按**答案选项文字内容**匹配当前页面选项，不受选项乱序影响。
 - 遇到否定词/极性词差异（如 `能/不能`、`不/非/无/未`）、数值或比较符差异（如 `>1.8` / `<1.6`）、ASCII 术语差异（如 `DNA/RNA`）、单字差异（如 `转染/转导`）、跨题型、含 `[图片]` 选项或含 `或` 的多别名填空时，**一律拦截不直填**，安全转交 AI 并附上 Top-K 参考题与解析独立核对。
+- **填空题强制原样写全**：若原题库老师把 `严紧或严谨` 这类含 `或` / 括号 / 斜杠 / 分号的内容作为**整串唯一答案**录入，可用英文反引号框起该空（例如 ``**答案**：`严紧或严谨`；松弛 【官方已核】``），脚本会自动去掉反引号并逐字直填；未加反引号的 `或` 仍视为“择一作答”并交由 AI 处理。
+- **用 AI Agent 自动整理/改写题库**：仓库内置通用 Agent Skill [`skills/chaoxing-bank-formatter/SKILL.md`](skills/chaoxing-bank-formatter/SKILL.md)，可将任意非标准题库、多份导出卷改写并去重为脚本可直接精确直填的精简 `.md` 格式。将 `skills/chaoxing-bank-formatter` 复制到你的 Agent 技能目录（如 `.agents/skills/`、`.claude/skills/`、`.codex/skills/`），或直接把该 `SKILL.md` 发给 AI 即可使用。
 
 ### 3. 本地 RAG（Embedding）环境搭建
 
@@ -457,6 +459,9 @@ Markdown 和 JSON 可以作为备用。
 ```text
 chaoxing-learning-super-tool/
 ├── chaoxing-learning-super-tool.user.js
+├── skills/
+│   └── chaoxing-bank-formatter/
+│       └── SKILL.md
 ├── embedding-server/
 │   ├── server.py
 │   ├── pyproject.toml

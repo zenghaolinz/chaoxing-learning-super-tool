@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **填空题反引号原样直填**：在 `QuestionBankEngine.parseAnswerField` 中支持用英文反引号 `` `...` `` 框起必须逐字写全的单个填空（例如 `` `严紧或严谨` ``），跳过 `blankAmbiguous` 拦截并保留框内的 `或` / 括号 / 斜杠 / 分号；未加反引号的多别名填空仍维持原有拦截并转交 AI。同时在 `formatRagContext` 与 `buildPrefixContext` 中补充提示，并新增 `tests/rag-bank.test.cjs` 回归测试。
+- **题库格式改写 Agent Skill**：新增 `skills/chaoxing-bank-formatter/SKILL.md`，供其他用户的 AI Agent（如 Antigravity、Claude Code、Codex、Cursor 等）将外部/导出题库规范化、去重、查漏为本脚本 `QuestionBankEngine` 兼容格式。
+
+### Fixed
+
+- 修复 `parseAnswerField` 剥离 `【官方已核】` 时贪婪吞掉前一个反引号（导致单空 `` `答案` 【官方已核】 `` 丢失右反引号）的问题。
+
 ## 1.7.0 - 2026-12-18
 
 ### Added
