@@ -178,7 +178,7 @@ AI 功能需要以下额外权限：
 - 选择题严格按**答案选项文字内容**匹配当前页面选项，不受选项乱序影响。
 - 遇到否定词/极性词差异（如 `能/不能`、`不/非/无/未`）、数值或比较符差异（如 `>1.8` / `<1.6`）、ASCII 术语差异（如 `DNA/RNA`）、单字差异（如 `转染/转导`）、跨题型、含 `[图片]` 选项或含 `或` 的多别名填空时，**一律拦截不直填**，安全转交 AI 并附上 Top-K 参考题与解析独立核对。
 - **填空题强制原样写全**：若原题库老师把 `严紧或严谨` 这类含 `或` / 括号 / 斜杠 / 分号的内容作为**整串唯一答案**录入，可用英文反引号框起该空（例如 ``**答案**：`严紧或严谨`；松弛 【官方已核】``），脚本会自动去掉反引号并逐字直填；未加反引号的 `或` 仍视为“择一作答”并交由 AI 处理。
-- **用 AI Agent 自动整理/改写题库**：仓库内置通用 Agent Skill [`skills/chaoxing-bank-formatter/SKILL.md`](skills/chaoxing-bank-formatter/SKILL.md)，可将任意非标准题库、多份导出卷改写并去重为脚本可直接精确直填的精简 `.md` 格式。将 `skills/chaoxing-bank-formatter` 复制到你的 Agent 技能目录（如 `.agents/skills/`、`.claude/skills/`、`.codex/skills/`），或直接把该 `SKILL.md` 发给 AI 即可使用。
+- **用 AI Agent 自动改写题库**：仓库内置通用 Agent Skill [`skills/chaoxing-bank-formatter/SKILL.md`](skills/chaoxing-bank-formatter/SKILL.md)，可把非标准题库或多份导出卷改写、去重、查漏为脚本兼容的精简 `.md`，具体用法见下方 **「6. 使用内置 Agent Skill 自动改写题库」**。
 
 ### 3. 本地 RAG（Embedding）环境搭建
 
@@ -251,6 +251,40 @@ npm run playground
 ```
 
 浏览器打开 `http://127.0.0.1:18087/` 即可上传 `.md`（也可把调试题库放在被 `.gitignore` 忽略的 `samples/` 目录后点「加载样本题库」），对比乱序原题、1 字陷阱与改写题的检索得分和最终 Prompt，并可直接发送到本地 PolyStrata（`127.0.0.1:18085`）试答。
+
+### 6. 使用内置 Agent Skill 自动改写题库（可选）
+
+手头的题库如果是 Word/PDF 复制文本、格式不规范的 `.md`，或者有多份导出试卷需要合并查漏、去掉冗余解析，可以直接让 AI Agent 调用仓库自带的 [`skills/chaoxing-bank-formatter/SKILL.md`](skills/chaoxing-bank-formatter/SKILL.md) 处理。它会自动遵守 `QuestionBankEngine` 的解析规则（包括 `- A.` 选项前缀、`【官方已核】` 方头括号、保留原题干错别字/空格以保住离线直填，以及填空题反引号 `` `...` `` 原样写全）。
+
+#### 方式 A：安装到支持 Agent Skills 的工具
+
+将整个 `skills/chaoxing-bank-formatter` 文件夹（包含里面的 `SKILL.md`）复制到你所用工具的技能目录：
+
+| 使用范围 / 工具 | 目标路径示例 |
+|---|---|
+| 仅当前工作区（Antigravity / 通用） | `<你的题库目录>/.agents/skills/chaoxing-bank-formatter/` |
+| 仅当前工作区（Claude Code） | `<你的题库目录>/.claude/skills/chaoxing-bank-formatter/` |
+| 全局目录（Claude Code / Codex / Cursor 等） | `~/.claude/skills/`、`~/.codex/skills/`、`~/.cursor/skills/`（视具体工具约定） |
+
+复制完成后重启或刷新会话即可被 Agent 自动发现；如使用支持 `skills` CLI 的环境，也可直接从仓库安装 `chaoxing-bank-formatter`。
+
+#### 方式 B：直接发给任意 AI 对话（零配置）
+
+不使用 Agent 工具时，直接打开 [`skills/chaoxing-bank-formatter/SKILL.md`](skills/chaoxing-bank-formatter/SKILL.md)，将文件作为附件上传或全文粘贴给任意 AI（如 ChatGPT、Claude、DeepSeek、Kimi 等），再附上你的原始题库即可。
+
+#### 常用提示词示例
+
+- **改写单份非标准题库**：
+  > 请按 `chaoxing-bank-formatter` 的规则，把 `原始题库.md` 改写成学习通超级工具可直接导入直填的精简 `.md`，另存为新文件，不要覆盖原文件。
+- **多份试卷合并查漏**：
+  > 请用 `chaoxing-bank-formatter` 对比这个文件夹里的全部试卷和旧汇总题库，补齐漏题、按选项正文核对答案并去重，有官方答案的打上 `【官方已核】`，输出新的精简汇总题库。
+- **锁定必须整串填写的填空题**：
+  > 填空第 21 题平台要求必须整串填“严紧或严谨”才给分，请按 `chaoxing-bank-formatter` 规则给它加上反引号锁定原样直填。
+
+#### 使用小贴士
+
+- 对话时如果顺手把本地 `chaoxing-learning-super-tool.user.js` 的路径发给 Agent，它会直接用脚本内置的 `QuestionBankEngine` 做一遍导入解析与全量直填模拟校验。
+- 题库生成或更新后，请在超星页面浮窗的 **「本地题库（.md）与 RAG」** 中先点击 **「清空题库」**，再重新上传新的 `.md`，避免与旧版缓存条目叠加。
 
 ## 自动刷课使用方法
 
